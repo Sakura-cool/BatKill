@@ -17,10 +17,22 @@
 import Foundation
 import IOKit
 
+/// The subset of `PowerLoadReader` consumed by the status-bar charger power
+/// probe (v0.2.7 CHANGE-085). Extracted as a protocol so the probe can be
+/// unit-tested with a stub reader instead of real IOKit hardware.
+protocol PowerProfileReading {
+    /// Instantaneous whole-system power draw in watts.
+    func currentPowerWatts() -> Double?
+    /// The connected charger's rated wattage (nil on battery power).
+    func chargerWatts() -> Double?
+    /// Whether an external power source (charger) is connected.
+    func isExternalConnected() -> Bool
+}
+
 /// Reads the power profile needed for slope-aware restore pacing.
 /// All getters return nil when the AppleSmartBattery service or a property
 /// is unavailable, so callers can degrade gracefully to CPU-only pacing.
-final class PowerLoadReader {
+final class PowerLoadReader: PowerProfileReading {
     /// Cached AppleSmartBattery IOKit service. Released on deinit.
     private var service: io_service_t = 0
 
@@ -63,6 +75,18 @@ final class PowerLoadReader {
     func chargerWatts() -> Double? {
         guard let adapter = dict("AdapterDetails") else { return nil }
         return number("Watts", in: adapter)
+    }
+
+    /// Whether an external power source is connected. Used by the status-bar
+    /// charger power probe as a hardware-level guard (the UI additionally
+    /// checks `BatteryMonitor.isOnBattery`), so nothing is sampled on battery.
+    func isExternalConnected() -> Bool {
+        guard isOpen,
+              let cf = IORegistryEntryCreateCFProperty(
+                  service, "ExternalConnected" as CFString,
+                  kCFAllocatorDefault, 0)?
+                  .takeRetainedValue() else { return false }
+        return (cf as? NSNumber)?.boolValue ?? false
     }
 
     /// Battery health 0-1: FullChargeCapacity / DesignCapacity.

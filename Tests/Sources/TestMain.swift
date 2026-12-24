@@ -35,6 +35,7 @@ struct TestMain {
         TestRunner.register("RestoreSchedulerTests") { RestoreSchedulerTests() }
         TestRunner.register("SystemLoadReaderTests") { SystemLoadReaderTests() }
         TestRunner.register("SystemCoreProtectionTests") { SystemCoreProtectionTests() }
+        TestRunner.register("ChargerPowerProbeTests") { ChargerPowerProbeTests() }
 
         // Run all tests
         TestRunner.runAll()

@@ -41,6 +41,11 @@ struct PopoverView: View {
     /// Provides translations and the current language selection.
     @ObservedObject var lm: LocalizationManager
 
+    /// Samples the charger power profile for the AC icon row (v0.2.7
+    /// CHANGE-085). Driven by this view's lifetime: sampled on appear, one
+    /// refresh 5s later, stopped on disappear / switch to battery.
+    @ObservedObject var chargerPower: ChargerPowerProbe
+
     // MARK: - Body
 
     var body: some View {
@@ -59,6 +64,25 @@ struct PopoverView: View {
                     .font(.caption)
                     .foregroundColor(batteryMonitor.isOnBattery ? .red : .green)
                     .accessibilityLabel(batteryMonitor.isOnBattery ? lm.translate("Battery", "电池") : lm.translate("AC Power", "交流电"))
+                // ── Charger Power (AC only) ──
+                // Delivered / rated wattage trailing the AC icon (v0.2.7
+                // CHANGE-085, AC-701). Sampled on appear + one 5s refresh;
+                // never rendered on battery (AC-703) and not rendered at all
+                // when the profile is unreadable (AC-704, no placeholder).
+                if let chargerPowerText {
+                    Text(chargerPowerText)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
+                        .accessibilityLabel(lm.translate(
+                            "Charger power \(chargerPowerText)",
+                            "充电功率 \(chargerPowerText)"
+                        ))
+                        .help(lm.translate(
+                            "Charger power (delivered / rated)",
+                            "充电功率（实际输入 / 充电器额定）"
+                        ))
+                }
                 Spacer()
                 badgeView
             }
@@ -169,6 +193,17 @@ struct PopoverView: View {
         }
         .padding()
         .frame(width: 260)
+        .onAppear { startChargerPowerIfNeeded() }
+        .onDisappear { chargerPower.stop() }
+        // Switching power source while the popover is open: stop on battery,
+        // restart the sample cycle when AC returns (AC-703).
+        .onChange(of: batteryMonitor.isOnBattery) { _, isOnBattery in
+            if isOnBattery {
+                chargerPower.stop()
+            } else {
+                chargerPower.start()
+            }
+        }
     }
 
     // MARK: - Badge View
@@ -243,6 +278,20 @@ struct PopoverView: View {
             return lm.translate("Battery — \(Int(batteryMonitor.batteryPercentage))%", "电池 — \(Int(batteryMonitor.batteryPercentage))%")
         }
         return lm.translate("AC Power", "交流电")
+    }
+
+    /// Charger power text ("30W / 65W") — AC only (AC-701/AC-703); nil when
+    /// on battery or when the profile is unreadable (AC-704).
+    private var chargerPowerText: String? {
+        guard !batteryMonitor.isOnBattery, let reading = chargerPower.reading else { return nil }
+        return ChargerPowerFormat.text(for: reading)
+    }
+
+    /// Starts the charger power sample cycle when the popover appears on AC
+    /// power. On battery the capability is inactive (AC-703): no sampling.
+    private func startChargerPowerIfNeeded() {
+        guard !batteryMonitor.isOnBattery else { return }
+        chargerPower.start()
     }
 
     /// Explains what the badge count means in the current power context.

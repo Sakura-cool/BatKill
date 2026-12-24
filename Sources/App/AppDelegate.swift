@@ -57,6 +57,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     let processKiller       = ProcessKiller()
     /// Shared localization manager for English/Chinese translations.
     let localizationManager = LocalizationManager.shared
+    /// Samples the charger power profile for the status-bar popover (v0.2.7
+    /// CHANGE-085). Sampled on popover appear + one 5s refresh; idle otherwise.
+    let chargerPowerProbe  = ChargerPowerProbe()
     /// Checks GitHub for new releases.
     let versionChecker      = VersionChecker()
     /// Downloads and installs updates (depends on versionChecker).
@@ -228,7 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
 
         let pv = PopoverView(
             batteryMonitor: batteryMonitor, appLister: appLister,
-            processKiller: processKiller, lm: localizationManager)
+            processKiller: processKiller, lm: localizationManager,
+            chargerPower: chargerPowerProbe)
         mgr.setPopoverContent(pv)
 
         // 2. Clean up any stale config referencing core macOS system components

@@ -1,7 +1,7 @@
 # BatKill — 项目知识库
 
-**更新日期:** 2026-10-21
-**版本:** v0.2.3（CHANGE-047~056：温度界面刷新间隔 + 视觉微调 + BUG-007~009 修复）
+**更新日期:** 2026-12-24
+**版本:** v0.2.7（CHANGE-085：状态栏弹出窗口充电器功率显示；v0.2.6 已发布 @ `d6aa687`）
 **技术栈:** Swift 5 / SwiftUI / AppKit / IOKit / Combine / AuthorizationServices
 **目标系统:** macOS 14.0+ (arm64 + x86_64)
 **Bundle ID:** com.batkill.app
@@ -29,6 +29,7 @@
 - **温度角标** — 设置图标上叠加实时 CPU 温度值
 - **已选/待恢复列表** — 独立弹窗管理已选程序和待恢复程序
 - **状态栏通知** — 电源切换时在菜单栏下方显示简短通知
+- **充电器功率显示** — 接电时状态栏弹出窗口在交流电图标后显示「充电器实际输入 / 额定」功率（如 `30W / 65W`）：打开面板立即采样一次、5 秒后再采样一次刷新；电池供电时不显示不采样（v0.2.7，`ChargerPowerProbe` 复用 `PowerLoadReader`）
 - **自动更新** — 从 GitHub Release 检测并下载更新
 
 ## 目录结构
@@ -115,6 +116,7 @@ BatKill/
 | 温度刷新间隔 | `Views/RefreshIntervalSection.swift` + `Models/RefreshIntervalStore.swift` | `TemperatureRefreshIntervalStore` / `refreshTickInterval` |
 | 风扇预设管理 | `Models/FanPreset.swift` | `FanPresetStore` (UserDefaults) |
 | 角标数字 | `App/AppDelegate.swift` | `refreshBadge()` |
+| 充电器功率显示（弹出窗口） | `Services/ChargerPowerProbe.swift` + `Views/PopoverView.swift` | `ChargerPowerProbe.start()` / `stop()` / `sample()` |
 | 国际化文案 | `Services/LocalizationManager.swift` | `translate(_:_:)` / `loc(_:_:)` |
 | 被杀应用的持久化列表 | `Services/ProcessKiller.swift` | `killedRestorePaths` (UserDefaults) |
 | 用户勾选持久化 | `Services/AppLister.swift` | `selectedPaths` (UserDefaults) |
@@ -138,7 +140,7 @@ BatKill/
 - **测试框架** — 轻量级自定义框架（`Tests/Sources/Core/TestFramework.swift`），无需 XCTest
 - **测试范围** — 模型层（AppItem、FanPreset、HardwareModels、ThresholdStore、RefreshIntervalStore）、刷新间隔换算纯函数和基础工具（Extensions、Localization）
 - **运行命令** — `bash Tests/run_tests.sh`
-- **测试数量** — 458 个测试用例（v0.2.3 新增 `RefreshIntervalStoreTests` 10 例 + `RefreshIntervalTests` 9 例），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
+- **测试数量** — 687 个断言（v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级/立即采样 + 5s 单次刷新/取消/电池态），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
 
 ## 反模式（禁止）
 
