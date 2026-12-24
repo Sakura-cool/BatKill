@@ -66,9 +66,9 @@ struct PopoverView: View {
                     .accessibilityLabel(batteryMonitor.isOnBattery ? lm.translate("Battery", "电池") : lm.translate("AC Power", "交流电"))
                 // ── Charger Power (AC only) ──
                 // Delivered / rated wattage trailing the AC icon (v0.2.7
-                // CHANGE-085, AC-701). Sampled on appear + one 5s refresh;
-                // never rendered on battery (AC-703) and not rendered at all
-                // when the profile is unreadable (AC-704, no placeholder).
+                // CHANGE-085). Sampled on appear + one 5s refresh; never
+                // rendered on battery (AC-703). Unsampled values show "-"
+                // rather than 0W (AC-704, CHANGE-086).
                 if let chargerPowerText {
                     Text(chargerPowerText)
                         .font(.caption2)
@@ -280,11 +280,12 @@ struct PopoverView: View {
         return lm.translate("AC Power", "交流电")
     }
 
-    /// Charger power text ("30W / 65W") — AC only (AC-701/AC-703); nil when
-    /// on battery or when the profile is unreadable (AC-704).
+    /// Charger power text ("52.9W / 65W") — AC only (AC-701/AC-703). On AC it
+    /// is always rendered; values IOKit has not reported yet show as "-"
+    /// placeholders instead of "0W" (AC-704, CHANGE-086).
     private var chargerPowerText: String? {
-        guard !batteryMonitor.isOnBattery, let reading = chargerPower.reading else { return nil }
-        return ChargerPowerFormat.text(for: reading)
+        guard !batteryMonitor.isOnBattery else { return nil }
+        return ChargerPowerFormat.text(for: chargerPower.reading ?? ChargerPowerReading.unknown)
     }
 
     /// Starts the charger power sample cycle when the popover appears on AC

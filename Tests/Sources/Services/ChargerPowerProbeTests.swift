@@ -1,10 +1,11 @@
 //  ChargerPowerProbeTests.swift
 //  BatKill Tests
 //
-//  Tests for the v0.2.7 charger power probe (CHANGE-085, AC-701~AC-704):
-//    - `ChargerPowerFormat` rounding / degradation rules
+//  Tests for the v0.2.7 charger power probe (CHANGE-085 / CHANGE-086,
+//  AC-701~AC-704):
+//    - `ChargerPowerFormat` rounding + "-" placeholder rules (never 0W)
 //    - immediate sample + single 5s refresh, cancellation via generation
-//    - battery power never samples, unreadable profile clears the reading
+//    - battery power never samples, zero/unreadable values become "-"
 
 import Foundation
 
@@ -60,7 +61,7 @@ final class ChargerPowerProbeTests: TestCase {
         testStopCancelsQueuedRefresh()
         testBatteryNeverSamples()
         testRepeatedStartKeepsOnlyLatestRefresh()
-        testUnreadableProfileClearsReading()
+        testZeroReadingShowsPlaceholder()
         testRatedWattageMissingDegrades()
     }
 
@@ -70,7 +71,6 @@ final class ChargerPowerProbeTests: TestCase {
         runTest("ChargerPowerFormat：整数不带小数位") {
             XCTAssertEqual(ChargerPowerFormat.watts(30), "30W")
             XCTAssertEqual(ChargerPowerFormat.watts(65), "65W")
-            XCTAssertEqual(ChargerPowerFormat.watts(0), "0W")
         }
 
         runTest("ChargerPowerFormat：一位小数与四舍五入") {
@@ -78,24 +78,32 @@ final class ChargerPowerProbeTests: TestCase {
             XCTAssertEqual(ChargerPowerFormat.watts(30.54), "30.5W")
             XCTAssertEqual(ChargerPowerFormat.watts(30.005), "30W")
         }
+
+        runTest("ChargerPowerFormat：未取到值显示 - 占位（不显示 0W）") {
+            XCTAssertEqual(ChargerPowerFormat.watts(nil), "-")
+            XCTAssertEqual(ChargerPowerFormat.watts(0), "-", "0W 代表尚未采样，不是真的零功率")
+            XCTAssertEqual(ChargerPowerFormat.watts(-1), "-", "异常负值同样按未知处理")
+            XCTAssertEqual(ChargerPowerFormat.placeholder, "-")
+        }
     }
 
     private func testTextFormatting() {
         runTest("ChargerPowerFormat：实际输入 / 额定") {
-            let reading = ChargerPowerReading(inputWatts: 30.005, ratedWatts: 65)
-            XCTAssertEqual(ChargerPowerFormat.text(for: reading), "30W / 65W")
+            let reading = ChargerPowerReading(inputWatts: 52.896, ratedWatts: 65)
+            XCTAssertEqual(ChargerPowerFormat.text(for: reading), "52.9W / 65W")
         }
 
-        runTest("ChargerPowerFormat：无额定只显示输入") {
-            let reading = ChargerPowerReading(inputWatts: 45.2, ratedWatts: nil)
-            XCTAssertEqual(ChargerPowerFormat.text(for: reading), "45.2W")
-            XCTAssertNil(reading.ratio, "额定未知时比例应为 nil")
-        }
-
-        runTest("ChargerPowerFormat：额定为 0 视为未知") {
-            let reading = ChargerPowerReading(inputWatts: 12, ratedWatts: 0)
-            XCTAssertEqual(ChargerPowerFormat.text(for: reading), "12W")
-            XCTAssertNil(reading.ratio)
+        runTest("ChargerPowerFormat：两侧独立降级为 -") {
+            XCTAssertEqual(
+                ChargerPowerFormat.text(for: ChargerPowerReading(inputWatts: 45.2, ratedWatts: nil)),
+                "45.2W / -")
+            XCTAssertEqual(
+                ChargerPowerFormat.text(for: ChargerPowerReading(inputWatts: nil, ratedWatts: 65)),
+                "- / 65W")
+            XCTAssertEqual(
+                ChargerPowerFormat.text(for: ChargerPowerReading(inputWatts: nil, ratedWatts: nil)),
+                "- / -")
+            XCTAssertEqual(ChargerPowerFormat.text(for: .unknown), "- / -")
         }
     }
 
@@ -113,12 +121,12 @@ final class ChargerPowerProbeTests: TestCase {
 
     private func testImmediateSampleAndSingleRefresh() {
         runTest("ChargerPowerProbe：start 立即采样且只排一次 5s 刷新") {
-            let reader = StubPowerReader(input: 30.005, rated: 65)
+            let reader = StubPowerReader(input: 52.896, rated: 65)
             let (probe, spy) = makeProbe(reader)
             probe.start()
 
             XCTAssertNotNil(probe.reading, "出现即应有值")
-            XCTAssertEqualWithAccuracy(probe.reading?.inputWatts ?? -1, 30.005, accuracy: 0.0001)
+            XCTAssertEqualWithAccuracy(probe.reading?.inputWatts ?? -1, 52.896, accuracy: 0.0001)
             XCTAssertEqual(probe.reading?.ratedWatts ?? -1, 65, "额定功率应被读取")
             XCTAssertEqual(spy.delays.count, 1, "只允许一次刷新")
             XCTAssertEqual(spy.delays.first ?? 0, ChargerPowerProbe.refreshDelay)
@@ -176,7 +184,7 @@ final class ChargerPowerProbeTests: TestCase {
             reader.input = 12.5
             spy.fire(0)
             XCTAssertEqualWithAccuracy(probe.reading?.inputWatts ?? -1, 12.5, accuracy: 0.0001,
-                           "接电后刷新应取到值")
+                                       "接电后刷新应取到值")
         }
     }
 
@@ -191,24 +199,44 @@ final class ChargerPowerProbeTests: TestCase {
             reader.input = 99
             spy.fire(0)
             XCTAssertEqualWithAccuracy(probe.reading?.inputWatts ?? -1, 10, accuracy: 0.0001,
-                           "旧令牌的刷新必须作废")
+                                       "旧令牌的刷新必须作废")
 
             spy.fire(1)
             XCTAssertEqualWithAccuracy(probe.reading?.inputWatts ?? -1, 99, accuracy: 0.0001,
-                           "最新令牌的刷新应生效")
+                                       "最新令牌的刷新应生效")
         }
     }
 
-    private func testUnreadableProfileClearsReading() {
-        runTest("ChargerPowerProbe：读不到输入功率时不显示（AC-704）") {
-            let reader = StubPowerReader(external: true, input: nil, rated: 65)
+    private func testZeroReadingShowsPlaceholder() {
+        runTest("ChargerPowerProbe：刚插入读到 0W → 显示 - / 65W（CHANGE-086）") {
+            let reader = StubPowerReader(input: 0, rated: 65)
+            let (probe, spy) = makeProbe(reader)
+            probe.start()
+
+            XCTAssertNotNil(probe.reading, "接电时始终发布读数（占位也发布）")
+            XCTAssertNil(probe.reading?.inputWatts, "0W 归一为未知，不得当成零功率")
+            XCTAssertEqual(probe.reading?.ratedWatts ?? -1, 65)
+            if let reading = probe.reading {
+                XCTAssertEqual(ChargerPowerFormat.text(for: reading), "- / 65W")
+            }
+
+            // 5s 后实时值就绪 → 占位被真实值替换
+            reader.input = 52.896
+            spy.fire(0)
+            if let reading = probe.reading {
+                XCTAssertEqual(ChargerPowerFormat.text(for: reading), "52.9W / 65W")
+            }
+        }
+
+        runTest("ChargerPowerProbe：完全读不到（nil）同样显示占位") {
+            let reader = StubPowerReader(external: true, input: nil, rated: nil)
             let (probe, _) = makeProbe(reader)
             probe.start()
-            XCTAssertNil(probe.reading, "无输入功率时不渲染")
-
-            reader.input = 30
-            probe.sample()
-            XCTAssertNotNil(probe.reading, "恢复可读后应重新有值")
+            if let reading = probe.reading {
+                XCTAssertEqual(ChargerPowerFormat.text(for: reading), "- / -")
+            } else {
+                XCTAssertNotNil(probe.reading, "接电时应有占位读数")
+            }
         }
     }
 
@@ -218,10 +246,10 @@ final class ChargerPowerProbeTests: TestCase {
             let (probe, _) = makeProbe(reader)
             probe.start()
 
-            XCTAssertNotNil(probe.reading, "应有实际输入功率读数")
+            XCTAssertNotNil(probe.reading, "应有读数")
             guard let reading = probe.reading else { return }
             XCTAssertNil(reading.ratedWatts)
-            XCTAssertEqual(ChargerPowerFormat.text(for: reading), "30W")
+            XCTAssertEqual(ChargerPowerFormat.text(for: reading), "30W / -")
         }
     }
 }

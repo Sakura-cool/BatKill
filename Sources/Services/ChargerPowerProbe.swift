@@ -21,25 +21,33 @@ import Combine
 import Foundation
 
 /// One charger power sample: delivered input vs the charger's rated wattage.
+/// Both sides are optional because IOKit reports nothing usable for a moment
+/// after each plug-in (`SystemPowerIn` reads 0, `AdapterDetails` may still be
+/// absent) — such a value is stored as nil so the UI can show a "-"
+/// placeholder instead of a misleading "0W" (CHANGE-086).
 struct ChargerPowerReading: Equatable {
     /// Power the charger is currently delivering into the Mac, in watts.
-    let inputWatts: Double
+    /// nil when no real-time sample is available yet.
+    let inputWatts: Double?
 
-    /// The charger's rated wattage, nil when unavailable (e.g. battery power).
+    /// The charger's rated wattage, nil when it has not been identified yet.
     let ratedWatts: Double?
 
-    /// Delivered / rated ratio (0...n). nil when the rated value is unknown.
-    var ratio: Double? {
-        guard let ratedWatts, ratedWatts > 0 else { return nil }
-        return inputWatts / ratedWatts
-    }
+    /// Nothing sampled yet — the AC row shows "- / -" until the first value.
+    static let unknown = ChargerPowerReading(inputWatts: nil, ratedWatts: nil)
 }
 
 /// Pure formatting rules for the charger power display (unit-tested).
 enum ChargerPowerFormat {
-    /// Renders watts with at most one decimal place, dropping a trailing
-    /// ".0" so integer values read as "30W" rather than "30.0W".
-    static func watts(_ value: Double) -> String {
+    /// Placeholder for a value that has not been sampled / identified yet.
+    static let placeholder = "-"
+
+    /// Renders a known wattage with at most one decimal place, dropping a
+    /// trailing ".0" so integer values read as "30W" rather than "30.0W".
+    /// nil or non-positive values become the "-" placeholder: a 0 W reading
+    /// means "not available yet", not "the charger delivers nothing".
+    static func watts(_ value: Double?) -> String {
+        guard let value, value > 0 else { return placeholder }
         let rounded = (value * 10).rounded() / 10
         if rounded == rounded.rounded() {
             return "\(Int(rounded))W"
@@ -47,11 +55,10 @@ enum ChargerPowerFormat {
         return String(format: "%.1fW", rounded)
     }
 
-    /// "30W / 65W" when the rated wattage is known, otherwise just "30W".
+    /// Always "delivered / rated" with "-" placeholders, e.g. "52.9W / 65W",
+    /// "- / 65W" (power not sampled yet), "52.9W / -" (charger unknown).
     static func text(for reading: ChargerPowerReading) -> String {
-        let delivered = watts(reading.inputWatts)
-        guard let rated = reading.ratedWatts, rated > 0 else { return delivered }
-        return "\(delivered) / \(watts(rated))"
+        "\(watts(reading.inputWatts)) / \(watts(reading.ratedWatts))"
     }
 }
 
@@ -63,7 +70,7 @@ final class ChargerPowerProbe: ObservableObject {
     /// capture the delay and fire the callback manually.
     typealias Scheduler = (TimeInterval, @escaping () -> Void) -> Void
 
-    /// Latest sample; nil while on battery or when the profile is unreadable.
+    /// Latest sample; nil only while on battery power (nothing to show there).
     @Published private(set) var reading: ChargerPowerReading?
 
     /// Delay before the single follow-up refresh (AC-702).
@@ -108,16 +115,28 @@ final class ChargerPowerProbe: ObservableObject {
         reading = nil
     }
 
-    /// Reads one sample. On battery power (or an unreadable profile) the
-    /// reading is cleared instead of showing a stale/zero value.
+    /// Reads one sample. On battery power the reading is cleared; on AC power
+    /// a reading is always published (with "-" placeholders when IOKit has no
+    /// usable value yet), so the row never shows a misleading 0 W.
     func sample() {
-        guard reader.isExternalConnected(), let inputWatts = reader.currentPowerWatts() else {
+        guard reader.isExternalConnected() else {
             reading = nil
-            debugLog("[ChargerPowerProbe] 无充电器功率（电池供电或读取失败）")
+            debugLog("[ChargerPowerProbe] 电池供电，不采样")
             return
         }
-        let sample = ChargerPowerReading(inputWatts: inputWatts, ratedWatts: reader.chargerWatts())
+        let sample = ChargerPowerReading(
+            inputWatts: usable(reader.currentPowerWatts()),
+            ratedWatts: usable(reader.chargerWatts())
+        )
         reading = sample
         debugLog("[ChargerPowerProbe] \(ChargerPowerFormat.text(for: sample))")
+    }
+
+    /// Normalises IOKit values: nil / non-positive means "not available yet".
+    /// `SystemPowerIn` reads 0 for a moment after each plug-in and
+    /// `AdapterDetails` can lag behind the plug event (CHANGE-086).
+    private func usable(_ value: Double?) -> Double? {
+        guard let value, value > 0 else { return nil }
+        return value
     }
 }
