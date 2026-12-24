@@ -1,11 +1,11 @@
 //  ChargerPowerProbeTests.swift
 //  BatKill Tests
 //
-//  Tests for the v0.2.7 charger power probe (CHANGE-085 / CHANGE-086,
+//  Tests for the v0.2.7 charger power probe (CHANGE-085/086/087,
 //  AC-701~AC-704):
 //    - `ChargerPowerFormat` rounding + "-" placeholder rules (never 0W)
-//    - immediate sample + single 5s refresh, cancellation via generation
-//    - battery power never samples, zero/unreadable values become "-"
+//    - 1s re-sampling cycle that runs only while started, with cancellation
+//    - battery power never reads the profile
 
 import Foundation
 
@@ -15,6 +15,7 @@ private final class StubPowerReader: PowerProfileReading {
     var input: Double?
     var rated: Double?
     private(set) var inputReads = 0
+    private(set) var externalChecks = 0
 
     init(external: Bool = true, input: Double? = 30, rated: Double? = 65) {
         self.external = external
@@ -29,10 +30,13 @@ private final class StubPowerReader: PowerProfileReading {
 
     func chargerWatts() -> Double? { rated }
 
-    func isExternalConnected() -> Bool { external }
+    func isExternalConnected() -> Bool {
+        externalChecks += 1
+        return external
+    }
 }
 
-/// Captures scheduled work so tests fire the 5s refresh manually.
+/// Captures scheduled work so tests drive the 1s ticks manually.
 private final class SchedulerSpy {
     private(set) var delays: [TimeInterval] = []
     private(set) var works: [() -> Void] = []
@@ -56,11 +60,11 @@ final class ChargerPowerProbeTests: TestCase {
     func run() {
         testWattsFormatting()
         testTextFormatting()
-        testImmediateSampleAndSingleRefresh()
-        testRefreshUpdatesReading()
-        testStopCancelsQueuedRefresh()
+        testImmediateSampleThenOneSecondTicks()
+        testTicksKeepUpdatingReading()
+        testStopCancelsQueuedTick()
         testBatteryNeverSamples()
-        testRepeatedStartKeepsOnlyLatestRefresh()
+        testRepeatedStartKeepsOnlyLatestCycle()
         testZeroReadingShowsPlaceholder()
         testRatedWattageMissingDegrades()
     }
@@ -113,49 +117,53 @@ final class ChargerPowerProbeTests: TestCase {
         let spy = SchedulerSpy()
         let probe = ChargerPowerProbe(
             reader: reader,
-            refreshDelay: ChargerPowerProbe.refreshDelay,
+            interval: ChargerPowerProbe.sampleInterval,
             scheduler: { delay, work in spy.schedule(delay, work) }
         )
         return (probe, spy)
     }
 
-    private func testImmediateSampleAndSingleRefresh() {
-        runTest("ChargerPowerProbe：start 立即采样且只排一次 5s 刷新") {
+    private func testImmediateSampleThenOneSecondTicks() {
+        runTest("ChargerPowerProbe：start 立即采样，随后按 1s 排队（AC-702）") {
             let reader = StubPowerReader(input: 52.896, rated: 65)
             let (probe, spy) = makeProbe(reader)
             probe.start()
 
+            XCTAssertEqual(ChargerPowerProbe.sampleInterval, 1, "采样间隔固定 1s")
             XCTAssertNotNil(probe.reading, "出现即应有值")
             XCTAssertEqualWithAccuracy(probe.reading?.inputWatts ?? -1, 52.896, accuracy: 0.0001)
             XCTAssertEqual(probe.reading?.ratedWatts ?? -1, 65, "额定功率应被读取")
-            XCTAssertEqual(spy.delays.count, 1, "只允许一次刷新")
-            XCTAssertEqual(spy.delays.first ?? 0, ChargerPowerProbe.refreshDelay)
-            XCTAssertEqual(ChargerPowerProbe.refreshDelay, 5, "AC-702 固定 5s")
+            XCTAssertEqual(spy.delays.count, 1, "先排一个 1s tick")
+            XCTAssertEqual(spy.delays.first ?? 0, 1)
             XCTAssertEqual(reader.inputReads, 1, "start 只读一次")
         }
     }
 
-    private func testRefreshUpdatesReading() {
-        runTest("ChargerPowerProbe：5s 刷新读取最新实时值") {
+    private func testTicksKeepUpdatingReading() {
+        runTest("ChargerPowerProbe：每秒重新采样，读数持续刷新") {
             let reader = StubPowerReader(input: 30, rated: 65)
             let (probe, spy) = makeProbe(reader)
             probe.start()
 
             reader.input = 45.2
             spy.fire(0)
-
             XCTAssertEqualWithAccuracy(probe.reading?.inputWatts ?? -1, 45.2, accuracy: 0.0001)
+            XCTAssertEqual(spy.delays.count, 2, "tick 后应继续排下一个")
+
+            reader.input = 61.7
+            spy.fire(1)
+            XCTAssertEqualWithAccuracy(probe.reading?.inputWatts ?? -1, 61.7, accuracy: 0.0001)
+            XCTAssertEqual(spy.delays.count, 3)
+            XCTAssertTrue(spy.delays.allSatisfy { $0 == 1 }, "每个 tick 的间隔都必须是 1s")
             if let reading = probe.reading {
-                XCTAssertEqual(ChargerPowerFormat.text(for: reading), "45.2W / 65W")
-            } else {
-                XCTAssertNotNil(probe.reading, "刷新后应有读数")
+                XCTAssertEqual(ChargerPowerFormat.text(for: reading), "61.7W / 65W")
             }
-            XCTAssertEqual(reader.inputReads, 2, "立即一次 + 刷新一次")
+            XCTAssertEqual(reader.inputReads, 3, "立即一次 + 两次 tick")
         }
     }
 
-    private func testStopCancelsQueuedRefresh() {
-        runTest("ChargerPowerProbe：stop 后已排队的刷新作废") {
+    private func testStopCancelsQueuedTick() {
+        runTest("ChargerPowerProbe：stop 后已排队的 tick 作废（弹窗关闭不再采样）") {
             let reader = StubPowerReader(input: 30, rated: 65)
             let (probe, spy) = makeProbe(reader)
             probe.start()
@@ -167,43 +175,44 @@ final class ChargerPowerProbeTests: TestCase {
             spy.fire(0)
             XCTAssertNil(probe.reading, "面板关闭后不得回写陈旧值")
             XCTAssertEqual(reader.inputReads, 1, "stop 后不再采样")
+            XCTAssertEqual(spy.delays.count, 1, "stop 后不再排队")
         }
     }
 
     private func testBatteryNeverSamples() {
-        runTest("ChargerPowerProbe：电池供电不采样、不显示（AC-703）") {
+        runTest("ChargerPowerProbe：电池供电不读功耗、不显示（AC-703）") {
             let reader = StubPowerReader(external: false, input: 30, rated: 65)
             let (probe, spy) = makeProbe(reader)
             probe.start()
 
             XCTAssertNil(probe.reading, "电池态不应有值")
             XCTAssertEqual(reader.inputReads, 0, "电池态不读功耗")
-            XCTAssertEqual(spy.delays.count, 1, "仍排一次刷新（保持时序一致）")
 
             reader.external = true
             reader.input = 12.5
             spy.fire(0)
             XCTAssertEqualWithAccuracy(probe.reading?.inputWatts ?? -1, 12.5, accuracy: 0.0001,
-                                       "接电后刷新应取到值")
+                                       "接电后下一个 tick 应取到值")
         }
     }
 
-    private func testRepeatedStartKeepsOnlyLatestRefresh() {
-        runTest("ChargerPowerProbe：重复 start 只有最新刷新生效") {
+    private func testRepeatedStartKeepsOnlyLatestCycle() {
+        runTest("ChargerPowerProbe：重复 start 只有最新周期生效") {
             let reader = StubPowerReader(input: 10, rated: 65)
             let (probe, spy) = makeProbe(reader)
             probe.start()
             probe.start()
-            XCTAssertEqual(spy.delays.count, 2, "两次 start 各排一次")
+            XCTAssertEqual(spy.delays.count, 2, "两次 start 各排一个 tick")
 
             reader.input = 99
             spy.fire(0)
             XCTAssertEqualWithAccuracy(probe.reading?.inputWatts ?? -1, 10, accuracy: 0.0001,
-                                       "旧令牌的刷新必须作废")
+                                       "旧令牌的 tick 必须作废")
+            XCTAssertEqual(spy.delays.count, 2, "旧周期不得继续排队")
 
             spy.fire(1)
             XCTAssertEqualWithAccuracy(probe.reading?.inputWatts ?? -1, 99, accuracy: 0.0001,
-                                       "最新令牌的刷新应生效")
+                                       "最新周期的 tick 应生效")
         }
     }
 
@@ -220,7 +229,7 @@ final class ChargerPowerProbeTests: TestCase {
                 XCTAssertEqual(ChargerPowerFormat.text(for: reading), "- / 65W")
             }
 
-            // 5s 后实时值就绪 → 占位被真实值替换
+            // 下一个 1s tick 拿到实时值 → 占位被替换
             reader.input = 52.896
             spy.fire(0)
             if let reading = probe.reading {

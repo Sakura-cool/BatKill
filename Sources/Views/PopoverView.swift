@@ -66,9 +66,10 @@ struct PopoverView: View {
                     .accessibilityLabel(batteryMonitor.isOnBattery ? lm.translate("Battery", "电池") : lm.translate("AC Power", "交流电"))
                 // ── Charger Power (AC only) ──
                 // Delivered / rated wattage trailing the AC icon (v0.2.7
-                // CHANGE-085). Sampled on appear + one 5s refresh; never
-                // rendered on battery (AC-703). Unsampled values show "-"
-                // rather than 0W (AC-704, CHANGE-086).
+                // CHANGE-085). Sampled only while this panel is open on AC,
+                // re-reading every 1s (CHANGE-087); never rendered or sampled
+                // on battery (AC-703). Unsampled values show "-" rather than
+                // 0W (AC-704, CHANGE-086).
                 if let chargerPowerText {
                     Text(chargerPowerText)
                         .font(.caption2)
@@ -290,6 +291,8 @@ struct PopoverView: View {
 
     /// Starts the charger power sample cycle when the popover appears on AC
     /// power. On battery the capability is inactive (AC-703): no sampling.
+    /// The cycle keeps re-sampling every 1s (CHANGE-087) until `stop()`, which
+    /// `onDisappear` and `MenuBarManager.onPopoverClose` both call.
     private func startChargerPowerIfNeeded() {
         guard !batteryMonitor.isOnBattery else { return }
         chargerPower.start()

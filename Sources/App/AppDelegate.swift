@@ -235,6 +235,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             chargerPower: chargerPowerProbe)
         mgr.setPopoverContent(pv)
 
+        // Charger power sampling is popover-scoped (v0.2.7 CHANGE-087): the
+        // panel's close hook stops the 1s cycle even if SwiftUI's onDisappear
+        // does not fire when the hosting controller is torn down.
+        mgr.onPopoverClose = { [weak self] in
+            self?.chargerPowerProbe.stop()
+        }
+
         // 2. Clean up any stale config referencing core macOS system components
         //    (v0.2.4 CHANGE-060). Unfreezes suspended core components and removes
         //    them from all persisted keys so erroneous config no longer takes

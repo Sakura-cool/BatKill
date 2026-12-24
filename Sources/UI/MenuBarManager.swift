@@ -64,6 +64,12 @@ final class MenuBarManager: NSObject, ObservableObject {
     /// Callback invoked when rapid-click gesture is detected.
     var onRapidClickDetected: (() -> Void)?
 
+    /// Called when the popover panel is closed and destroyed. Lets owners stop
+    /// work that only matters while the panel is visible — e.g. the charger
+    /// power probe must not sample while the popover is closed (v0.2.7
+    /// CHANGE-087).
+    var onPopoverClose: (() -> Void)?
+
     // ──────────────────────────────────────────────
     // MARK: - Init
     // ──────────────────────────────────────────────
@@ -237,6 +243,9 @@ final class MenuBarManager: NSObject, ObservableObject {
         popoverPanel?.close()
         popoverPanel = nil
         hostingController = nil
+        // Notify the owner so panel-scoped work (e.g. charger power sampling)
+        // stops with the panel (v0.2.7 CHANGE-087).
+        onPopoverClose?()
     }
 
     // ──────────────────────────────────────────────
