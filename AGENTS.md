@@ -29,7 +29,7 @@
 - **温度角标** — 设置图标上叠加实时 CPU 温度值
 - **已选/待恢复列表** — 独立弹窗管理已选程序和待恢复程序
 - **状态栏通知** — 电源切换时在菜单栏下方显示简短通知
-- **充电器功率显示** — 接电时状态栏弹出窗口在交流电图标后显示「充电器实际输入 / 额定」功率（如 `52.9W / 65W`）：**仅在弹出窗口打开期间采样、每 1s 刷新一次**，关闭面板或电池供电时完全不采样；**未就绪的一侧显示 `-` 占位（不显示 `0W`）**（v0.2.7，`ChargerPowerProbe` 复用 `PowerLoadReader`；`MenuBarManager.onPopoverClose` 兜底停止循环）
+- **充电器功率显示** — 接电时状态栏弹出窗口在交流电图标后显示「充电器实际输入 / 额定」功率（如 `26.69W / 65W`，**实际输入 0.01W 精度**）：**仅在弹出窗口打开期间采样、每 1s 刷新一次**，关闭面板或电池供电时完全不采样；**未就绪的一侧显示 `-` 占位（不显示 `0W`）**（v0.2.7，`ChargerPowerProbe` 复用 `PowerLoadReader`；`MenuBarManager.onPopoverClose` 兜底停止循环）
 - **自动更新** — 从 GitHub Release 检测并下载更新
 
 ## 目录结构
@@ -140,7 +140,7 @@ BatKill/
 - **测试框架** — 轻量级自定义框架（`Tests/Sources/Core/TestFramework.swift`），无需 XCTest
 - **测试范围** — 模型层（AppItem、FanPreset、HardwareModels、ThresholdStore、RefreshIntervalStore）、刷新间隔换算纯函数和基础工具（Extensions、Localization）
 - **运行命令** — `bash Tests/run_tests.sh`
-- **测试数量** — 698 个断言（v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
+- **测试数量** — 704 个断言（v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
 
 ## 反模式（禁止）
 

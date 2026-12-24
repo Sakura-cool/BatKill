@@ -72,35 +72,40 @@ final class ChargerPowerProbeTests: TestCase {
     // MARK: - Formatting (pure)
 
     private func testWattsFormatting() {
-        runTest("ChargerPowerFormat：整数不带小数位") {
-            XCTAssertEqual(ChargerPowerFormat.watts(30), "30W")
-            XCTAssertEqual(ChargerPowerFormat.watts(65), "65W")
+        runTest("ChargerPowerFormat.delivered：实时输入保留 0.01W 精度") {
+            XCTAssertEqual(ChargerPowerFormat.delivered(26.937), "26.94W", "两位小数四舍五入")
+            XCTAssertEqual(ChargerPowerFormat.delivered(30), "30.00W", "实时值固定两位小数")
+            XCTAssertEqual(ChargerPowerFormat.delivered(29.96), "29.96W")
+            XCTAssertEqual(ChargerPowerFormat.delivered(0.005), "0.01W", "0.01W 级变化可见")
         }
 
-        runTest("ChargerPowerFormat：一位小数与四舍五入") {
-            XCTAssertEqual(ChargerPowerFormat.watts(29.96), "30W", "0.1W 精度四舍五入到整数")
-            XCTAssertEqual(ChargerPowerFormat.watts(30.54), "30.5W")
-            XCTAssertEqual(ChargerPowerFormat.watts(30.005), "30W")
+        runTest("ChargerPowerFormat.rated：整数不带小数位") {
+            XCTAssertEqual(ChargerPowerFormat.rated(30), "30W")
+            XCTAssertEqual(ChargerPowerFormat.rated(65), "65W")
+            XCTAssertEqual(ChargerPowerFormat.rated(30.54), "30.5W", "额定最多一位小数")
+            XCTAssertEqual(ChargerPowerFormat.rated(30.005), "30W")
         }
 
         runTest("ChargerPowerFormat：未取到值显示 - 占位（不显示 0W）") {
-            XCTAssertEqual(ChargerPowerFormat.watts(nil), "-")
-            XCTAssertEqual(ChargerPowerFormat.watts(0), "-", "0W 代表尚未采样，不是真的零功率")
-            XCTAssertEqual(ChargerPowerFormat.watts(-1), "-", "异常负值同样按未知处理")
+            XCTAssertEqual(ChargerPowerFormat.delivered(nil), "-")
+            XCTAssertEqual(ChargerPowerFormat.delivered(0), "-", "0W 代表尚未采样，不是真的零功率")
+            XCTAssertEqual(ChargerPowerFormat.delivered(-1), "-", "异常负值同样按未知处理")
+            XCTAssertEqual(ChargerPowerFormat.rated(nil), "-")
+            XCTAssertEqual(ChargerPowerFormat.rated(0), "-")
             XCTAssertEqual(ChargerPowerFormat.placeholder, "-")
         }
     }
 
     private func testTextFormatting() {
-        runTest("ChargerPowerFormat：实际输入 / 额定") {
-            let reading = ChargerPowerReading(inputWatts: 52.896, ratedWatts: 65)
-            XCTAssertEqual(ChargerPowerFormat.text(for: reading), "52.9W / 65W")
+        runTest("ChargerPowerFormat：实际输入（0.01W） / 额定") {
+            let reading = ChargerPowerReading(inputWatts: 26.937, ratedWatts: 65)
+            XCTAssertEqual(ChargerPowerFormat.text(for: reading), "26.94W / 65W")
         }
 
         runTest("ChargerPowerFormat：两侧独立降级为 -") {
             XCTAssertEqual(
                 ChargerPowerFormat.text(for: ChargerPowerReading(inputWatts: 45.2, ratedWatts: nil)),
-                "45.2W / -")
+                "45.20W / -")
             XCTAssertEqual(
                 ChargerPowerFormat.text(for: ChargerPowerReading(inputWatts: nil, ratedWatts: 65)),
                 "- / 65W")
@@ -156,7 +161,7 @@ final class ChargerPowerProbeTests: TestCase {
             XCTAssertEqual(spy.delays.count, 3)
             XCTAssertTrue(spy.delays.allSatisfy { $0 == 1 }, "每个 tick 的间隔都必须是 1s")
             if let reading = probe.reading {
-                XCTAssertEqual(ChargerPowerFormat.text(for: reading), "61.7W / 65W")
+                XCTAssertEqual(ChargerPowerFormat.text(for: reading), "61.70W / 65W")
             }
             XCTAssertEqual(reader.inputReads, 3, "立即一次 + 两次 tick")
         }
@@ -233,7 +238,7 @@ final class ChargerPowerProbeTests: TestCase {
             reader.input = 52.896
             spy.fire(0)
             if let reading = probe.reading {
-                XCTAssertEqual(ChargerPowerFormat.text(for: reading), "52.9W / 65W")
+                XCTAssertEqual(ChargerPowerFormat.text(for: reading), "52.90W / 65W")
             }
         }
 
@@ -258,7 +263,7 @@ final class ChargerPowerProbeTests: TestCase {
             XCTAssertNotNil(probe.reading, "应有读数")
             guard let reading = probe.reading else { return }
             XCTAssertNil(reading.ratedWatts)
-            XCTAssertEqual(ChargerPowerFormat.text(for: reading), "30W / -")
+            XCTAssertEqual(ChargerPowerFormat.text(for: reading), "30.00W / -")
         }
     }
 }

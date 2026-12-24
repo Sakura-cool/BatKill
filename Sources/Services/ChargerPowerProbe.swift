@@ -44,11 +44,18 @@ enum ChargerPowerFormat {
     /// Placeholder for a value that has not been sampled / identified yet.
     static let placeholder = "-"
 
-    /// Renders a known wattage with at most one decimal place, dropping a
-    /// trailing ".0" so integer values read as "30W" rather than "30.0W".
-    /// nil or non-positive values become the "-" placeholder: a 0 W reading
-    /// means "not available yet", not "the charger delivers nothing".
-    static func watts(_ value: Double?) -> String {
+    /// Delivered (real-time) input power with **0.01 W precision**: always two
+    /// decimals, e.g. "26.94W", "30.00W" (CHANGE-088). nil or a non-positive
+    /// value becomes the "-" placeholder: a 0 W reading means "not available
+    /// yet", not "the charger delivers nothing".
+    static func delivered(_ value: Double?) -> String {
+        guard let value, value > 0 else { return placeholder }
+        return String(format: "%.2fW", value)
+    }
+
+    /// Rated (nameplate) wattage: at most one decimal with a trailing ".0"
+    /// dropped, so integer ratings read as "65W" rather than "65.00W".
+    static func rated(_ value: Double?) -> String {
         guard let value, value > 0 else { return placeholder }
         let rounded = (value * 10).rounded() / 10
         if rounded == rounded.rounded() {
@@ -57,10 +64,10 @@ enum ChargerPowerFormat {
         return String(format: "%.1fW", rounded)
     }
 
-    /// Always "delivered / rated" with "-" placeholders, e.g. "52.9W / 65W",
-    /// "- / 65W" (power not sampled yet), "52.9W / -" (charger unknown).
+    /// Always "delivered / rated" with "-" placeholders, e.g. "26.94W / 65W",
+    /// "- / 65W" (power not sampled yet), "26.94W / -" (charger unknown).
     static func text(for reading: ChargerPowerReading) -> String {
-        "\(watts(reading.inputWatts)) / \(watts(reading.ratedWatts))"
+        "\(delivered(reading.inputWatts)) / \(rated(reading.ratedWatts))"
     }
 }
 
