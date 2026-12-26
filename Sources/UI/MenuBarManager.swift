@@ -48,6 +48,10 @@ final class MenuBarManager: NSObject, ObservableObject {
     /// Monitors clicks outside the popover panel to dismiss it.
     private var eventMonitor: Any?
 
+    /// KVO on the hosting controller's `preferredContentSize`: keeps the panel
+    /// the size of its content as the popover's copy grows and shrinks.
+    private var contentSizeObservation: NSKeyValueObservation?
+
     // ──────────────────────────────────────────────
     // MARK: - Rapid Click Detection (Debug Toggle)
     // ──────────────────────────────────────────────
@@ -186,11 +190,20 @@ final class MenuBarManager: NSObject, ObservableObject {
             effectView.addSubview(hosting.view)
             hostingController = hosting
 
-            // Size the panel from the SwiftUI view's fitting size
+            // Size the panel from the SwiftUI view's fitting size, then keep it
+            // in step: the popover content grows/shrinks with the power state
+            // (a gate explanation plus its second line appears, a restore
+            // progress bar replaces the summary), and a size fixed at creation
+            // clipped the new copy (真机 2026-12-27 反馈：充电状态及时变、下面的
+            // 文案与窗口大小不跟着变).
             let contentSize = hosting.view.fittingSize
             hosting.view.frame = NSRect(origin: .zero, size: contentSize)
+            // Grow with the panel so a content-driven resize never leaves the
+            // view smaller than the window (clipped copy).
+            hosting.view.autoresizingMask = [.width, .height]
             effectView.frame = NSRect(origin: .zero, size: contentSize)
             panel.setContentSize(contentSize)
+            observePopoverContentSize(hosting: hosting)
 
             popoverPanel = panel
 
@@ -232,6 +245,48 @@ final class MenuBarManager: NSObject, ObservableObject {
 
         panel.orderFront(nil)
         panel.makeKey()
+        // The panel was sized from the view's fitting size; once it is on
+        // screen SwiftUI lays the content out at its real height (a held gate
+        // adds an explanation line and a second caption line), so fit the
+        // window to the content again on the next run-loop pass.
+        DispatchQueue.main.async { [weak self] in self?.fitPopoverToContent() }
+    }
+
+    /// Tracks the SwiftUI view's preferred size and resizes the panel with it,
+    /// so the copy is never clipped or left in a stale-sized window. The panel
+    /// is repositioned so its top edge stays anchored to the status item.
+    private func observePopoverContentSize(hosting: NSHostingController<AnyView>) {
+        contentSizeObservation?.invalidate()
+        // `preferredContentSize` is the controller's own report of its content
+        // size; the panel must follow, otherwise a taller gate state
+        // (explanation + second line) is clipped and the window keeps the size
+        // it had when it was opened.
+        contentSizeObservation = hosting.observe(\.preferredContentSize, options: [.new]) { [weak self] _, _ in
+            self?.fitPopoverToContent()
+        }
+    }
+
+    /// Fits the panel to the hosting controller's current content size and
+    /// re-anchors it. Safe to call repeatedly: it returns early when the size
+    /// already matches.
+    private func fitPopoverToContent() {
+        guard let hosting = hostingController,
+              let window = popoverPanel else { return }
+        let size = hosting.preferredContentSize
+        guard size.width > 0, size.height > 0,
+              window.frame.size != size else { return }
+        window.setContentSize(size)
+        repositionPopoverPanel()
+    }
+
+    /// Keeps the popover anchored just below the status-item button after a
+    /// content-driven resize (the top edge must not move).
+    private func repositionPopoverPanel() {
+        guard let panel = popoverPanel,
+              let btnWindow = statusItem.button?.window else { return }
+        let btnFrame = btnWindow.frame
+        panel.setFrameOrigin(NSPoint(x: btnFrame.midX - panel.frame.width / 2,
+                                     y: btnFrame.minY - panel.frame.height - 6))
     }
 
     /// Closes and destroys the popover panel, releasing all resources.
@@ -240,6 +295,8 @@ final class MenuBarManager: NSObject, ObservableObject {
             NSEvent.removeMonitor(monitor)
             eventMonitor = nil
         }
+        contentSizeObservation?.invalidate()
+        contentSizeObservation = nil
         popoverPanel?.close()
         popoverPanel = nil
         hostingController = nil

@@ -128,9 +128,12 @@ final class RecommendedChargerTests: TestCase {
             XCTAssertEqual(chargerHoldReason(inputWatts: 4.5, amperageMilliamps: -834), .chargerNotSupplying)
             XCTAssertEqual(chargerHoldReason(inputWatts: 65, amperageMilliamps: -824), .chargerNotSupplying,
                            "握手 65W 但电池在放电 = 插着没供电（真机 23:51 场景）")
-            XCTAssertNil(chargerHoldReason(inputWatts: 65, amperageMilliamps: nil),
-                         "握手 65W 且电流未知 → 放行（实时输入 0.00W 不影响）")
-            XCTAssertNil(chargerHoldReason(inputWatts: 65, amperageMilliamps: 1500))
+            XCTAssertEqual(chargerHoldReason(inputWatts: 65, amperageMilliamps: nil), .chargerPowerPending,
+                           "握手 65W 但电流未知 → 等待观察，拿到电流详情再决定")
+            XCTAssertNil(chargerHoldReason(inputWatts: 65, amperageMilliamps: 1500),
+                         "握手 65W 且已知在充电 → 放行")
+            XCTAssertNil(chargerHoldReason(inputWatts: 65, amperageMilliamps: 0),
+                         "握手 65W 且已知不在放电（0mA）→ 放行")
             XCTAssertNil(chargerHoldReason(inputWatts: 5, amperageMilliamps: -50),
                          "5W 边界算够用；-50mA 是噪声容差，不算放电")
         }
@@ -189,11 +192,11 @@ final class RecommendedChargerTests: TestCase {
             XCTAssertFalse(text.contains("功率不足"), "没有读数就不能断言功率不足")
         }
 
-        runTest("门控文案：读取失败 → 暂停恢复并提示重新插拔") {
+        runTest("门控文案：读取失败 → 暂停恢复，读数恢复可用即自动重判（不要求重插）") {
             XCTAssertEqual(gatePausedExplanation(reason: .chargerPowerReadFailed, count: 2, translate: zhCopy),
                            "充电器功率读取失败，2 个应用暂停恢复")
             XCTAssertEqual(gatePausedNextStep(reason: .chargerPowerReadFailed, translate: zhCopy),
-                           "请重新插拔充电器后再进行判定")
+                           "待重新读到可用功率后再进行判定")
         }
 
         runTest("门控文案：等待态第二行说明在等什么，其他原因没有第二行") {

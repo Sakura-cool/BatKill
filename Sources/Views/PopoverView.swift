@@ -126,7 +126,8 @@ struct PopoverView: View {
                     Spacer()
                 }
                 // AC-808: the waiting states name what they wait for; the
-                // read-failure state tells the user to replug the charger.
+                // read-failure state says a usable reading is awaited (a 5s
+                // poll re-judges it, no replug needed).
                 if let hint = gateNextStepText {
                     Text(hint)
                         .font(.caption2)

@@ -110,7 +110,7 @@ func gatePausedExplanation(reason: RestoreGateReason,
         return translate("\(count) app(s) on hold: charger not supplying power",
                          "充电器未在供电，\(count) 个应用恢复暂缓")
     case .chargerPowerReadFailed:
-        return translate("\(count) app(s) paused: charger power unreadable",
+        return translate("\(count) app(s) paused: charger power unreadable for 90s",
                          "充电器功率读取失败，\(count) 个应用暂停恢复")
     }
 }
@@ -130,8 +130,8 @@ func gatePausedNextStep(reason: RestoreGateReason,
         return translate("Waiting for battery current readings before deciding",
                          "待读取到电量变化信息后再进行判定")
     case .chargerPowerReadFailed:
-        return translate("Replug the charger to judge again",
-                         "请重新插拔充电器后再进行判定")
+        return translate("Judges again as soon as a usable reading returns",
+                         "待重新读到可用功率后再进行判定")
     case .lowBattery, .paused, .contactIssue, .insufficientCharger, .chargerNotSupplying:
         return nil
     }
@@ -158,14 +158,17 @@ func isChargerPowerWaitReason(_ reason: RestoreGateReason) -> Bool {
 /// - handshake < 5W, battery not draining → `.chargerPowerPending` (still reading)
 /// - battery draining, whatever the handshake says → `.chargerNotSupplying`
 ///   (plug attached but the Mac is running off the battery)
-/// - handshake ≥ 5W and not draining → nil (usable, release)
+/// - handshake ≥ 5W but the battery current is unknown → `.chargerPowerPending`:
+///   a usable handshake alone is not enough, the drain reading is the missing
+///   detail (用户口径 2026-12-27「等待观察，获取到详情后再决定」)
+/// - handshake ≥ 5W and the battery is known not to be draining → nil (release)
 func chargerHoldReason(inputWatts: Double?, amperageMilliamps: Double?) -> RestoreGateReason? {
-    let draining = batteryIsDraining(amperageMilliamps: amperageMilliamps)
-    if chargerPowerUnconfirmed(inputWatts: inputWatts) {
-        guard inputWatts != nil else { return .chargerPowerUnread }
-        return draining ? .chargerNotSupplying : .chargerPowerPending
+    if inputWatts == nil { return .chargerPowerUnread }
+    if batteryIsDraining(amperageMilliamps: amperageMilliamps) { return .chargerNotSupplying }
+    guard chargerPowerUnconfirmed(inputWatts: inputWatts) || amperageMilliamps == nil else {
+        return nil
     }
-    return draining ? .chargerNotSupplying : nil
+    return .chargerPowerPending
 }
 
 // MARK: - Restore Notification Mode (v0.2.6)

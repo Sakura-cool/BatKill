@@ -199,6 +199,14 @@ extension AppDelegate {
         syncLowBatteryGateTimer()
     }
 
+    /// Which port is delivering power, for the gate log only (CHANGE-099):
+    /// 用户换不同充电器 / 不同口测试时要能对上号。Empty when the port cannot be
+    /// resolved, so the log line degrades to what it printed before.
+    func chargerPortLogText() -> String {
+        guard let port = ChargerPortReader().activePort() else { return "" }
+        return "，\(port.logText)"
+    }
+
     /// Holds auto-restore while the delivered power is unusable (AC-808)
     /// instead of restoring blind, and picks the copy that matches what the
     /// readings actually show: nothing read yet, read but the battery current
@@ -217,7 +225,7 @@ extension AppDelegate {
         case .chargerNotSupplying:
             chargerPowerWaitTimer?.invalidate()
             chargerPowerWaitTimer = nil
-            context.log("握手功率 \(handshake)、实际输入 \(reading)、电池电流 \(amperage)（放电中），充电器未在供电，恢复暂缓")
+            context.log("握手功率 \(handshake)、实际输入 \(reading)、电池电流 \(amperage)（放电中）\(chargerPortLogText())，充电器未在供电，恢复暂缓")
             postSystemNotification(powerHintBody(loc("Charger not supplying power — check the cable",
                                                      "充电器未在供电，请检查充电线是否插稳")))
         case .chargerPowerUnread:
@@ -229,8 +237,14 @@ extension AppDelegate {
             postSystemNotification(powerHintBody(loc("Reading charger power — restore on hold",
                                                      "正在读取充电器功率，恢复暂缓")))
         }
-        if isChargerPowerWaitReason(reason) {
+        if isChargerPowerWaitReason(reason), reason != .chargerNotSupplying {
             armChargerPowerWaitTimer()
+        }
+        // 「未在供电」has no timeout but still needs a watcher: the battery
+        // callback is the only other trigger and it stays silent while the
+        // percentage does not change (真机 2026-12-27：一直停在「未在供电」).
+        if reason == .chargerNotSupplying {
+            startChargerPowerRecoveryPoll()
         }
         powerActionInProgress = false
         syncLowBatteryGateTimer()
@@ -241,12 +255,59 @@ extension AppDelegate {
     /// "reading" and "not supplying" as the input power / battery current
     /// change. No notification is re-sent — only the state and copy update.
     func updateChargerPowerHoldReason() {
-        guard processKiller.restoreGateState == .delayedLowBattery,
-              isChargerPowerWaitReason(processKiller.restoreGateReason),
+        guard processKiller.restoreGateState == .delayedLowBattery else { return }
+        let current = processKiller.restoreGateReason
+        // 读取失败态同样要跟着读数走（真机 2026-12-27 反馈）：判定失败后握手功率
+        // 照样能读到（65W）、电流也回来了，若把它当终态，弹窗就一直停在
+        // 「充电器功率读取失败」，而实际已经可以判定——恢复等待态、重新计时。
+        if current == .chargerPowerReadFailed {
+            guard let next = chargerPowerHoldReason, isChargerPowerWaitReason(next) else { return }
+            processKiller.restoreGateReason = next
+            logger("充电器功率读取失败后重新判定: \(chargerPowerHoldLabel(next))")
+            // Fresh 90s budget only for the waiting reasons: 「未在供电」 is a
+            // verdict (the battery is actually draining), so it must not cycle
+            // into read-failure every 90s.
+            if next != .chargerNotSupplying {
+                armChargerPowerWaitTimer()
+            }
+            syncLowBatteryGateTimer()
+            return
+        }
+        guard isChargerPowerWaitReason(current),
               let next = chargerPowerHoldReason,
-              processKiller.restoreGateReason != next else { return }
+              current != next else { return }
         processKiller.restoreGateReason = next
         logger("恢复门控原因更新: \(chargerPowerHoldLabel(next))")
+    }
+
+    /// Keeps watching a read-failure hold: 30s battery polls do not re-publish
+    /// `batteryPercentage` when it does not change (100% finishing charge), so
+    /// `handleBatteryPercentageChange` never fires and the state would stay
+    /// failed even after the readings become usable (真机 2026-12-27：握手 65W、
+    /// 实时功率低下、文案一直停在「读取失败」). Polls the gate directly instead.
+    func startChargerPowerRecoveryPoll() {
+        chargerPowerRecoveryTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            guard let self, !self.batteryMonitor.isOnBattery,
+                  self.processKiller.restoreGateState == .delayedLowBattery,
+                  self.processKiller.restoreGateReason == .chargerPowerReadFailed
+                    || self.processKiller.restoreGateReason == .chargerNotSupplying else {
+                self?.chargerPowerRecoveryTimer?.invalidate()
+                self?.chargerPowerRecoveryTimer = nil
+                return
+            }
+            // Usable readings after a failure release through the same 3s
+            // re-check as the waiting states; nothing usable keeps the hold.
+            if self.chargerPowerHoldReason == nil {
+                if self.shouldClearChargerPowerGate(declining: false) {
+                    self.confirmChargerPowerThenRestore()
+                }
+            } else {
+                self.updateChargerPowerHoldReason()
+            }
+        }
+        timer.tolerance = 2
+        chargerPowerRecoveryTimer = timer
     }
 
     /// Arms the one-shot wait budget for an unusable reading (AC-808). Re-armed
@@ -254,6 +315,12 @@ extension AppDelegate {
     /// the whole time the readings stayed unusable.
     func armChargerPowerWaitTimer() {
         chargerPowerWaitTimer?.invalidate()
+        // 「未在供电」is a verdict, not a wait: a 90s budget there would cycle
+        // verdict → read-failure → verdict forever (真机 2026-12-27 00:49/00:51).
+        guard processKiller.restoreGateReason != .chargerNotSupplying else {
+            chargerPowerWaitTimer = nil
+            return
+        }
         let timer = Timer.scheduledTimer(withTimeInterval: AppDelegate.chargerPowerReadTimeout,
                                          repeats: false) { [weak self] _ in
             self?.chargerPowerWaitTimer = nil
@@ -272,13 +339,18 @@ extension AppDelegate {
               processKiller.restoreGateState == .delayedLowBattery,
               isChargerPowerWaitReason(processKiller.restoreGateReason) else { return }
         processKiller.restoreGateReason = .chargerPowerReadFailed
-        logger("充电器功率读取超时（\(Int(AppDelegate.chargerPowerReadTimeout))s 未读到可用功率），判定读取失败，暂停恢复，待重新插拔充电器")
+        logger("充电器功率读取超时（\(Int(AppDelegate.chargerPowerReadTimeout))s 未读到可用功率），判定读取失败，暂停恢复，读数恢复可用即自动重判")
         // 角落通知（用户口径）：只提示异常，不恢复；下一次插电重新判定。
         menuBarManager?.showBriefNotification(
             loc("This charge looks abnormal — check the charger and cable",
                 "本次充电存在异常，请检查充电器与连接"),
             duration: 8)
-        // Nothing left to poll: the gate only re-judges on the next plug-in.
+        // The battery poll alone is not enough here: it re-publishes
+        // `batteryPercentage` only when the value changes. Watch the readings
+        // directly so a usable handshake can lift the failure without a replug.
+        // The poll also covers 「未在供电」: that verdict has no timeout, so
+        // without it the copy would stay until some unrelated battery event.
+        startChargerPowerRecoveryPoll()
         syncLowBatteryGateTimer()
     }
 
@@ -288,6 +360,8 @@ extension AppDelegate {
         chargerPowerConfirmTimer = nil
         chargerPowerWaitTimer?.invalidate()
         chargerPowerWaitTimer = nil
+        chargerPowerRecoveryTimer?.invalidate()
+        chargerPowerRecoveryTimer = nil
     }
 
     /// Chinese label of a hold reason, for the reason-change log line.
@@ -295,6 +369,7 @@ extension AppDelegate {
         switch reason {
         case .chargerPowerUnread: return "暂未读取到充电器功率"
         case .chargerPowerPending: return "正在读取充电器功率"
+        case .chargerPowerReadFailed: return "读取失败（已恢复为等待）"
         default: return "充电器未在供电"
         }
     }
@@ -306,6 +381,9 @@ extension AppDelegate {
         processKiller.restoreGateReason == .lowBattery
             || processKiller.restoreGateReason == .insufficientCharger
             || isChargerPowerWaitReason(processKiller.restoreGateReason)
+            // 读取失败态也要继续看：握手功率照样能读到、电流也会回来（真机
+            // 2026-12-27 反馈「读取握手成功、实时功率低下，下面的文案不对」）。
+            || processKiller.restoreGateReason == .chargerPowerReadFailed
     }
 
     /// Clears the charger gate after a short re-check (AC-808). The battery
@@ -329,6 +407,11 @@ extension AppDelegate {
             }
             self.clearChargerGateTimers()
             self.processKiller.restoreGateState = .idle
+            // 判定详情留档（用户要看「拿到了什么详情」）：握手 / 实时 / 电流。
+            let handshake = self.powerLoadReader.chargerWatts().map { String(format: "%.0fW", $0) } ?? "未读到"
+            let live = self.powerLoadReader.currentPowerWatts().map { String(format: "%.2fW", $0) } ?? "未读到"
+            let amps = self.powerLoadReader.batteryAmperageMilliamps().map { String(format: "%.0fmA", $0) } ?? "未读到"
+            logger("充电器判定通过：握手 \(handshake)、实际输入 \(live)、电池电流 \(amps)\(self.chargerPortLogText())，开始恢复")
             self.postSystemNotification(self.powerHintBody(
                 loc("Charger power sufficient, restore started", "充电功率充足，开始恢复")))
             self.queuePowerAction(isOnBattery: false)
@@ -353,7 +436,9 @@ extension AppDelegate {
             // （用户口径：≥20% 一律依次恢复）；动态（恢复把电量拉下去）：上面已
             // 要求止跌。
             return !isChargerInsufficiencyHoldActive
-        case .chargerPowerUnread, .chargerPowerPending, .chargerNotSupplying:
+        case .chargerPowerUnread, .chargerPowerPending, .chargerNotSupplying, .chargerPowerReadFailed:
+            // 「未在供电」同样要能自己解除：battery 回调不可靠（百分比不变时
+            // 不重发），5s 恢复轮询覆盖了它，读数可用即经 3s 复检放行。
             return chargerPowerHoldReason == nil
         default:
             return false

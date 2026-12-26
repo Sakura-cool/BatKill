@@ -150,6 +150,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     /// Wait budget for an unusable power reading (AC-808): expires into the
     /// read-failure state instead of releasing the gate.
     var chargerPowerWaitTimer: Timer?
+    /// Recovery poll for a read-failure hold: re-checks the charger readings
+    /// every 5s so a usable handshake can lift the failure without a replug
+    /// (battery polls do not re-publish an unchanged percentage).
+    var chargerPowerRecoveryTimer: Timer?
 
     // MARK: - Power-Action Queue
 
