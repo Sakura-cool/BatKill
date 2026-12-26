@@ -52,6 +52,11 @@ final class MenuBarManager: NSObject, ObservableObject {
     /// the size of its content as the popover's copy grows and shrinks.
     private var contentSizeObservation: NSKeyValueObservation?
 
+    /// Content size the panel had when it was last fitted. Reused for the
+    /// first frame of the next open so the panel does not flash at a stale
+    /// (too short) height before SwiftUI reports its layout.
+    private var lastContentSize: NSSize = .zero
+
     // ──────────────────────────────────────────────
     // MARK: - Rapid Click Detection (Debug Toggle)
     // ──────────────────────────────────────────────
@@ -186,6 +191,12 @@ final class MenuBarManager: NSObject, ObservableObject {
 
             // ── Host the SwiftUI view on top of the vibrancy ──
             let hosting = NSHostingController(rootView: AnyView(view))
+            // The controller must publish its SwiftUI layout, otherwise
+            // `preferredContentSize` stays `(0, 0)` forever and the panel
+            // keeps whatever `fittingSize` measured before the first layout
+            // (260×175) — the copy was clipped and drawn off-centre
+            // (真机 2026-12-27).
+            hosting.sizingOptions = [.preferredContentSize]
             hosting.view.wantsLayer = true
             effectView.addSubview(hosting.view)
             hostingController = hosting
@@ -196,13 +207,21 @@ final class MenuBarManager: NSObject, ObservableObject {
             // progress bar replaces the summary), and a size fixed at creation
             // clipped the new copy (真机 2026-12-27 反馈：充电状态及时变、下面的
             // 文案与窗口大小不跟着变).
-            let contentSize = hosting.view.fittingSize
-            hosting.view.frame = NSRect(origin: .zero, size: contentSize)
-            // Grow with the panel so a content-driven resize never leaves the
-            // view smaller than the window (clipped copy).
-            hosting.view.autoresizingMask = [.width, .height]
+            let contentSize = initialPopoverContentSize(for: hosting)
+            // Order matters: the background must reach its final frame *before*
+            // the hosting view gets its own. Resizing a superview with a
+            // flexible-mask subview applies the whole delta to that subview, so
+            // setting the hosting frame first doubled it (260×175 → 520×350,
+            // content rendered 2× and off-centre — 真机 2026-12-27).
             effectView.frame = NSRect(origin: .zero, size: contentSize)
+            effectView.autoresizingMask = [.width, .height]
+            // No flexible mask on the hosted view: the panel syncs its frame
+            // explicitly in `fitPopoverToContent`, and a flexible mask makes
+            // AppKit add the superview's delta to the subview a second time.
+            hosting.view.autoresizingMask = []
+            hosting.view.frame = NSRect(origin: .zero, size: contentSize)
             panel.setContentSize(contentSize)
+            debugLog("[Popover] create effect=\(effectView.frame.size) hosting=\(hosting.view.frame.size)")
             observePopoverContentSize(hosting: hosting)
 
             popoverPanel = panel
@@ -245,11 +264,14 @@ final class MenuBarManager: NSObject, ObservableObject {
 
         panel.orderFront(nil)
         panel.makeKey()
-        // The panel was sized from the view's fitting size; once it is on
-        // screen SwiftUI lays the content out at its real height (a held gate
-        // adds an explanation line and a second caption line), so fit the
-        // window to the content again on the next run-loop pass.
-        DispatchQueue.main.async { [weak self] in self?.fitPopoverToContent() }
+        // The panel opened at the size it had last time (or the pre-layout
+        // fitting size); once it is on screen SwiftUI reports the real height
+        // (a held gate adds an explanation line and a second caption line), so
+        // lay the content out and fit the window again on the next pass.
+        DispatchQueue.main.async { [weak self] in
+            self?.hostingController?.view.layoutSubtreeIfNeeded()
+            self?.fitPopoverToContent()
+        }
     }
 
     /// Tracks the SwiftUI view's preferred size and resizes the panel with it,
@@ -266,16 +288,42 @@ final class MenuBarManager: NSObject, ObservableObject {
         }
     }
 
+    /// Content size to open the panel with, before SwiftUI has laid out:
+    /// the last fitted size when there is one, otherwise the view's fitting
+    /// size. Never `(0, 0)`, which would open an empty panel.
+    private func initialPopoverContentSize(for hosting: NSHostingController<AnyView>) -> NSSize {
+        if lastContentSize.width > 0, lastContentSize.height > 0 { return lastContentSize }
+        return measuredPopoverContentSize(for: hosting)
+    }
+
+    /// Content size the hosting controller reports for its current layout.
+    /// `preferredContentSize` is authoritative once the controller publishes
+    /// it (`sizingOptions`); `fittingSize` is the fallback for the pass before
+    /// the first layout completes.
+    private func measuredPopoverContentSize(for hosting: NSHostingController<AnyView>) -> NSSize {
+        let preferred = hosting.preferredContentSize
+        if preferred.width > 0, preferred.height > 0 {
+            return NSSize(width: preferred.width, height: preferred.height)
+        }
+        return hosting.view.fittingSize
+    }
+
     /// Fits the panel to the hosting controller's current content size and
     /// re-anchors it. Safe to call repeatedly: it returns early when the size
     /// already matches.
     private func fitPopoverToContent() {
         guard let hosting = hostingController,
               let window = popoverPanel else { return }
-        let size = hosting.preferredContentSize
+        let size = measuredPopoverContentSize(for: hosting)
+        debugLog("[Popover] fit preferred=\(hosting.preferredContentSize) size=\(size) window=\(window.frame.size)")
         guard size.width > 0, size.height > 0,
               window.frame.size != size else { return }
+        lastContentSize = size
         window.setContentSize(size)
+        if let background = window.contentView {
+            background.frame = NSRect(origin: .zero, size: size)
+        }
+        hosting.view.frame = NSRect(origin: .zero, size: size)
         repositionPopoverPanel()
     }
 
