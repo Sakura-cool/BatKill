@@ -138,6 +138,35 @@ extension AppDelegate {
             || processKiller.restoreGateReason == .chargerNotSupplying
     }
 
+    /// Clears the charger gate after a short re-check (AC-808). The battery
+    /// telemetry blips from 0 up to a few watts for a single sample while the
+    /// adapter still delivers nothing (真机 22:18:53：一次 ≥5W 读数就让恢复在
+    /// 「实际没供电」时放行), so the gate takes a second look 3s later and only
+    /// then releases. Re-checking instead of counting polls keeps the normal
+    /// plug-in path fast.
+    func confirmChargerPowerThenRestore() {
+        guard chargerPowerConfirmTimer == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.chargerPowerConfirmTimer = nil
+            guard !self.batteryMonitor.isOnBattery,
+                  !self.processKiller.isRestoring,
+                  self.processKiller.restoreGateState == .delayedLowBattery,
+                  !self.isChargerPowerUnconfirmed,
+                  !self.isChargerPowerInsufficient,
+                  !batteryIsDraining(amperageMilliamps: self.powerLoadReader.batteryAmperageMilliamps()) else {
+                logger("充电器功率复检未通过（读数回落或仍在放电），继续暂缓恢复")
+                return
+            }
+            self.processKiller.restoreGateState = .idle
+            self.postSystemNotification(self.powerHintBody(
+                loc("Charger power sufficient, restore started", "充电功率充足，开始恢复")))
+            self.queuePowerAction(isOnBattery: false)
+        }
+        timer.tolerance = 0.5
+        chargerPowerConfirmTimer = timer
+    }
+
     /// True once the charger gate may clear: still on AC, nothing restoring,
     /// the gate is held for a charger reason, the battery stopped draining, the
     /// adapter covers the minimum again, and a usable power reading arrived

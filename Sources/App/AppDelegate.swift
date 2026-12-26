@@ -148,6 +148,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     /// there are none, so AC-602 (resume at >=20%) would never fire. Polls
     /// every 30s ONLY while the gate is held (AC + <20%); idle power unaffected.
     private var lowBatteryGateTimer: Timer?
+    /// One-shot re-check before the charger gate releases (AC-808).
+    var chargerPowerConfirmTimer: Timer?
 
     // MARK: - Power-Action Queue
 
@@ -707,7 +709,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     /// active, it executes immediately. v0.2.6: records each AC/battery flip
     /// (AC-614), cancels in-flight restore on unplug (AC-613), holds the loop
     /// while a contact issue is pending.
-    private func queuePowerAction(isOnBattery: Bool) {
+    func queuePowerAction(isOnBattery: Bool) {
         // Record an actual power flip. The initial app-list-load call reflects
         // the current state (not a transition) and must not count as a flip.
         if hasRecordedBatteryState, lastRecordedBatteryState != isOnBattery {
@@ -903,9 +905,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         // readings instead of freezing on the state seen at plug-in time.
         updateChargerPowerHoldReason()
         if shouldClearChargerPowerGate(declining: deltaStatus.declining) {
-            processKiller.restoreGateState = .idle
-            postSystemNotification(powerHintBody(loc("Charger power sufficient, restore started", "充电功率充足，开始恢复")))
-            queuePowerAction(isOnBattery: false)
+            // 3s 复检后才放行：读数会在 0 与几瓦之间抖动（AC-808 真机）。
+            confirmChargerPowerThenRestore()
         }
         syncLowBatteryGateTimer()
     }
