@@ -37,6 +37,8 @@ struct TestMain {
         TestRunner.register("SystemCoreProtectionTests") { SystemCoreProtectionTests() }
         TestRunner.register("ChargerPowerProbeTests") { ChargerPowerProbeTests() }
         TestRunner.register("ChargerPortReaderTests") { ChargerPortReaderTests() }
+        TestRunner.register("ChargerAdapterSelectorTests") { ChargerAdapterSelectorTests() }
+        TestRunner.register("ChargerPowerDispatchTests") { ChargerPowerDispatchTests() }
         TestRunner.register("RecommendedChargerTests") { RecommendedChargerTests() }
 
         // Run all tests

@@ -98,8 +98,8 @@ func gatePausedExplanation(reason: RestoreGateReason,
         return translate("\(count) app(s) paused: unstable power contact",
                          "因电源接触不良，\(count) 个应用暂停恢复")
     case .insufficientCharger:
-        return translate("\(count) app(s) paused: charger power insufficient",
-                         "因充电器功率不足，\(count) 个应用暂停恢复")
+        return translate("Charger power insufficient — \(count) app(s) restore on hold",
+                         "充电器功率不足，\(count) 个应用恢复暂缓")
     case .chargerPowerUnread:
         return translate("\(count) app(s) on hold: charger power not read yet",
                          "暂未读取到充电器充电功率，\(count) 个应用暂缓恢复")
@@ -132,7 +132,10 @@ func gatePausedNextStep(reason: RestoreGateReason,
     case .chargerPowerReadFailed:
         return translate("Judges again as soon as a usable reading returns",
                          "待重新读到可用功率后再进行判定")
-    case .lowBattery, .paused, .contactIssue, .insufficientCharger, .chargerNotSupplying:
+    case .insufficientCharger:
+        return translate("Restores automatically once the charger is strong enough",
+                         "更换更大功率的充电器后将自动恢复")
+    case .lowBattery, .paused, .contactIssue, .chargerNotSupplying:
         return nil
     }
 }
@@ -162,16 +165,50 @@ func isChargerPowerWaitReason(_ reason: RestoreGateReason) -> Bool {
 ///   a usable handshake alone is not enough, the drain reading is the missing
 ///   detail (用户口径 2026-12-27「等待观察，获取到详情后再决定」)
 /// - handshake ≥ 5W and the battery is known not to be draining → nil (release)
-/// The gate's power evidence: the adapter handshake when it can be read, else
-/// the delivering port's negotiated power (v0.2.8 CHANGE-100).
+/// The gate's power evidence: the adapters' total when it can be read, else the
+/// delivering port's negotiated power (v0.2.8 CHANGE-100/102). With several
+/// chargers plugged in the total is the sum of what each one negotiated
+/// (`PowerDistribution.IPDInputPower`), so two adapters count together — 用户口径
+/// 2026-12-27「相关判定也是根据总和进行判定」.
 ///
 /// Both describe the same fact — the power contract PD negotiated — but they
 /// come from different registry entries, and 真机 2026-12-27 出现「握手读不到但
 /// 端口已协商 65W」时旧口径只能判 `.chargerPowerUnread`。端口值只在握手缺失时
 /// **补位**，不覆盖握手（握手是适配器自报的额定，端口值是本机这一口谈下来的），
 /// 因此用户口径 ①~⑤ 的结构不变。
-func chargerPowerEvidence(handshakeWatts: Double?, portWatts: Double?) -> Double? {
-    handshakeWatts ?? portWatts
+func chargerPowerEvidence(totalWatts: Double?, portWatts: Double?) -> Double? {
+    totalWatts ?? portWatts
+}
+
+/// What to do on AC power given the chargers' total wattage and the battery
+/// level (v0.2.8 CHANGE-103, 用户口径 2026-12-27):
+/// - AC + total power below 推荐×50% + battery below 20% -> `.suspend`: the Mac
+///   cannot charge while running the selected apps, so they are stopped exactly
+///   like a battery transition (several chargers plugged/unplugged can leave
+///   only a weak one behind);
+/// - AC + power is enough + apps were suspended earlier -> `.restore`: plugging
+///   in a stronger charger brings them back;
+/// - everything else -> `.none`: 电量 ≥20% 时什么都不做，弱充电器照常恢复。
+/// On battery the power queue owns the decision, so this returns `.none`.
+enum ChargerPowerDispatch: Equatable {
+    case none
+    case suspend
+    case restore
+}
+
+/// Battery level below which a weak charger suspends the apps instead of just
+/// being tolerated (AC-807).
+let chargerInsufficiencyBatteryThreshold: Double = 20
+
+func chargerPowerDispatch(insufficient: Bool, batteryPercent: Double,
+                          onAC: Bool, suspended: Bool) -> ChargerPowerDispatch {
+    guard onAC else { return .none }
+    if insufficient {
+        // 同一轮挂起只做一次：等功率达标再走 .restore，避免每 5s 重复终止。
+        guard !suspended else { return .none }
+        return batteryPercent < chargerInsufficiencyBatteryThreshold ? .suspend : .none
+    }
+    return suspended ? .restore : .none
 }
 
 func chargerHoldReason(inputWatts: Double?, amperageMilliamps: Double?) -> RestoreGateReason? {

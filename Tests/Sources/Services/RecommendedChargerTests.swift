@@ -173,7 +173,7 @@ final class RecommendedChargerTests: TestCase {
             XCTAssertEqual(gatePausedExplanation(reason: .contactIssue, count: 2, translate: zhCopy),
                            "因电源接触不良，2 个应用暂停恢复")
             XCTAssertEqual(gatePausedExplanation(reason: .insufficientCharger, count: 2, translate: zhCopy),
-                           "因充电器功率不足，2 个应用暂停恢复")
+                           "充电器功率不足，2 个应用恢复暂缓")
             // 功率未确认是「等待」而非「不足」：文案不得下断言。
             XCTAssertEqual(gatePausedExplanation(reason: .chargerPowerPending, count: 2, translate: zhCopy),
                            "正在读取充电器功率，2 个应用恢复暂缓")
@@ -204,8 +204,11 @@ final class RecommendedChargerTests: TestCase {
                            "待读取到功率后再进行判定")
             XCTAssertEqual(gatePausedNextStep(reason: .chargerPowerPending, translate: zhCopy),
                            "待读取到电量变化信息后再进行判定")
+            // CHANGE-103：功率不足是结论，但给一条可执行的下一步（换大功率充电器）。
+            XCTAssertEqual(gatePausedNextStep(reason: .insufficientCharger, translate: zhCopy),
+                           "更换更大功率的充电器后将自动恢复")
             for reason in [RestoreGateReason.lowBattery, .paused, .contactIssue,
-                           .insufficientCharger, .chargerNotSupplying] {
+                           .chargerNotSupplying] {
                 XCTAssertNil(gatePausedNextStep(reason: reason, translate: zhCopy))
             }
         }

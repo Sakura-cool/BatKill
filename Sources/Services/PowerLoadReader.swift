@@ -74,10 +74,58 @@ final class PowerLoadReader: PowerProfileReading {
         return mW / 1000
     }
 
-    /// The connected charger's rated wattage (e.g. 65). nil on battery power.
+    /// Rated wattage of the adapter that should be shown to the user: with
+    /// several chargers plugged in it is the one contributing the most power
+    /// (Apple's own election), never the weakest (v0.2.8 CHANGE-102).
+    /// nil on battery power.
     func chargerWatts() -> Double? {
-        guard let adapter = dict("AdapterDetails") else { return nil }
-        return number("Watts", in: adapter)
+        let best = ChargerAdapterSelector.bestWatts(
+            entries: adapterEntries(), bestIndex: int("BestAdapterIndex"))
+        guard let best else {
+            return number("Watts", in: dict("AdapterDetails"))
+        }
+        return best
+    }
+
+    /// Total power all attached chargers negotiated, in watts (v0.2.8
+    /// CHANGE-102). This is what the restore gate judges, so two adapters add
+    /// up instead of only the strongest one counting.
+    func totalInputWatts() -> Double? {
+        let ipd = dict("PowerDistribution").flatMap { number("IPDInputPower", in: $0) }
+        return ChargerAdapterSelector.totalWatts(
+            ipdInputMilliwatts: ipd, bestAdapterWatts: chargerWatts())
+    }
+
+    /// How many chargers the system reports (ChargerCount), for the gate log.
+    func chargerCount() -> Int? {
+        int("ChargerCount")
+    }
+
+    /// One entry per adapter in AppleRawAdapterDetails; detached adapters
+    /// linger there with UsbHvcHvcIndex = 255 and no Description.
+    private func adapterEntries() -> [ChargerAdapterSelector.Entry] {
+        guard isOpen,
+              let cf = IORegistryEntryCreateCFProperty(
+                  service, "AppleRawAdapterDetails" as CFString,
+                  kCFAllocatorDefault, 0)?.takeRetainedValue(),
+              let list = cf as? [[String: Any]] else { return [] }
+        return list.enumerated().map { offset, entry in
+            let hvcIndex = (entry["UsbHvcHvcIndex"] as? NSNumber)?.intValue
+            let attached = hvcIndex != 255 && entry["Description"] != nil
+            return ChargerAdapterSelector.Entry(
+                index: offset,
+                watts: (entry["Watts"] as? NSNumber)?.doubleValue,
+                isAttached: attached)
+        }
+    }
+
+    /// Reads a top-level integer property (e.g. BestAdapterIndex).
+    private func int(_ key: String) -> Int? {
+        guard isOpen,
+              let cf = IORegistryEntryCreateCFProperty(
+                  service, key as CFString, kCFAllocatorDefault, 0)?
+                  .takeRetainedValue() else { return nil }
+        return (cf as? NSNumber)?.intValue
     }
 
     /// Whether an external power source is connected. Used by the status-bar

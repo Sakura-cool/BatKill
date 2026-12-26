@@ -174,6 +174,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     /// overlapping operations from racing.
     var powerActionInProgress = false
 
+    /// True while the apps were suspended because the chargers cannot cover the
+    /// load on AC (CHANGE-103); cleared when a strong enough charger restored
+    /// them, so the 5s charger watch never suspends twice for one episode.
+    var chargerSuspensionActive = false
+
     /// Timer for the post-action cooldown period. During this window,
     /// `processNextPowerAction()` is blocked even if a new action is pending.
     private var powerDelayTimer: Timer?
@@ -771,6 +776,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         actionCtx.log("开始执行 \(onBattery ? "终止" : "恢复") 操作")
 
         if onBattery {
+            // The charger watch only makes sense on AC (CHANGE-103).
+            chargerPowerRecoveryTimer?.invalidate()
+            chargerPowerRecoveryTimer = nil
             // Interrupt any in-flight restore before terminating (AC-612/613).
             processKiller.cancelRestore()
             if autoKillEnabled {
@@ -783,6 +791,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
                 onPowerActionCompleted(onBattery: onBattery)
             }
         } else {
+            // Watch the adapters for the whole AC episode (CHANGE-103): inserting
+            // or removing one of several chargers keeps the AC state, so no IOKit
+            // power event reports it — only the tick sees the leftover charger.
+            startChargerPowerRecoveryPoll()
+            // CHANGE-103 (用户口径 2026-12-27): AC + total charger power below
+            // 推荐×50% + battery below 20% → the apps are suspended, exactly
+            // like a battery transition. 电量 ≥20% 时什么都不做；换上够用的
+            // 充电器后由 5s 充电器值守 + 3s 复检恢复。
+            if isChargerInsufficiencyHoldActive {
+                suspendSelectedForInsufficientCharger(context: actionCtx)
+                return
+            }
             // Auto restore on AC power -- gated by low battery (AC-601/602).
             if batteryMonitor.batteryPercentage < 20 {
                 processKiller.restoreGateState = .delayedLowBattery
@@ -889,8 +909,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         ))
     }
 
+    /// AC power, but the chargers' total wattage is below the minimum
+    /// (CHANGE-103, 用户口径 2026-12-27): suspend the selected apps exactly like
+    /// a battery transition. Plugging/unplugging one of several adapters can
+    /// leave only a weak charger behind — the Mac then cannot carry the load,
+    /// so the apps go down again. A strong enough charger later releases the
+    /// hold through the 5s charger watch + 3s re-check.
+    func suspendSelectedForInsufficientCharger(context: LogContext) {
+        chargerSuspensionActive = true
+        processKiller.cancelRestore()
+        processKiller.restoreGateState = .delayedLowBattery
+        processKiller.restoreGateReason = .insufficientCharger
+        // Watch the chargers directly: removing one of several adapters does
+        // not flip the AC state, so no IOKit power event reports the change.
+        startChargerPowerRecoveryPoll()
+        guard processKiller.pendingRestoreCount == 0 else {
+            context.log("充电器功率不足（总功率 < 本机推荐×50% 且电量 <20%），选中程序已在挂起状态，不再重复终止")
+            powerActionInProgress = false
+            return
+        }
+        context.log("充电器功率不足（总功率 < 本机推荐×50% 且电量 <20%），挂起选中程序")
+        guard autoKillEnabled else {
+            context.log("autoKill 未启用，跳过挂起")
+            powerActionInProgress = false
+            return
+        }
+        postSystemNotification(powerHintBody(loc("Charger power insufficient — apps suspended",
+                                                 "充电器功率不足，已挂起选中程序")))
+        processKiller.killSelected(appLister.apps, context: context.child("killSelected")) { [weak self] in
+            self?.appLister.refreshAppList()
+            self?.refreshBadge()
+            self?.powerActionInProgress = false
+        }
+    }
+
+    /// The charger became strong enough after a suspension (CHANGE-103, 用户口径
+    /// 2026-12-27「后续接入或更换大功率充电器，实时功率达标进行判定进行恢复」):
+    /// release the hold and let the normal AC path bring the apps back. The
+    /// gate's own 3s re-check covers the usual case; this covers a watch tick
+    /// that finds the gate already idle.
+    func restoreAfterChargerSuspension() {
+        guard chargerSuspensionActive, processKiller.pendingRestoreCount > 0 else { return }
+        clearChargerGateTimers()
+        processKiller.restoreGateState = .idle
+        let watts = chargerPowerEvidenceSummary().text
+        logger("充电器功率已达标（\(watts)、电量 \(String(format: "%.0f%%", batteryMonitor.batteryPercentage))），恢复挂起程序")
+        queuePowerAction(isOnBattery: false)
+    }
+
     private func onPowerActionCompleted(onBattery: Bool) {
         powerActionInProgress = false
+        // Any completed power action ends the charger-suspension episode: a
+        // restore brought the apps back, a battery kill took over the reason.
+        chargerSuspensionActive = false
+        // Keep watching the chargers on AC (CHANGE-103): plugging/unplugging one
+        // of several adapters keeps the AC state, so IOKit reports nothing.
+        if !onBattery { startChargerPowerRecoveryPoll() }
 
         let ctx = powerActionContext ?? LogContext(name: "powerAction")
         ctx.log("操作完成，启动 \(Int(powerActionDelaySeconds))s 冷却定时器")
