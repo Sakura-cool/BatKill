@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     // MARK: - UI References
 
     /// Manages the NSStatusItem (menu-bar icon, badge, popover, context menu).
-    private var menuBarManager: MenuBarManager?
+    var menuBarManager: MenuBarManager?
 
     /// Tracks whether the first app-list load has completed and the badge
     /// has been shown at least once.
@@ -110,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
 
     /// Whether a power contact issue has been detected and the auto
     /// kill/restore loop is paused until the user chooses (AC-614).
-    private var contactIssue = false
+    var contactIssue = false
 
     /// Timestamps of AC/battery `isOnBattery` transitions (sliding 10s window),
     /// used to detect a loose power connection.
@@ -125,19 +125,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     private var hasRecordedBatteryState = false
 
     /// Sliding (timestamp, percentage) snapshots for AC-615~617 decline checks.
-    private var batterySnapshots: [(time: Date, pct: Double)] = []
+    var batterySnapshots: [(time: Date, pct: Double)] = []
 
     /// Charger rated wattage for the AC-807 charger gate. Cached IOKit
     /// reader, so the gate can read the adapter without re-opening the
     /// AppleSmartBattery service on every battery tick.
     let powerLoadReader = PowerLoadReader()
 
-    /// When the gate started waiting for a usable power reading (AC-808).
-    var chargerPowerPendingSince: Date?
-
     /// Whether a rapid battery decline (AC-616) was already notified, so the
     /// warning is not repeated on every subsequent snapshot.
-    private var rapidDeclineNotified = false
+    var rapidDeclineNotified = false
 
     /// Whether the AC-619 charger-power warning fired this episode; re-arms
     /// when the condition clears (>=80%, on battery, or no longer declining).
@@ -150,6 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     private var lowBatteryGateTimer: Timer?
     /// One-shot re-check before the charger gate releases (AC-808).
     var chargerPowerConfirmTimer: Timer?
+    /// Wait budget for an unusable power reading (AC-808): expires into the
+    /// read-failure state instead of releasing the gate.
+    var chargerPowerWaitTimer: Timer?
 
     // MARK: - Power-Action Queue
 
@@ -782,20 +782,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             // Auto restore on AC power -- gated by low battery (AC-601/602).
             if batteryMonitor.batteryPercentage < 20 {
                 processKiller.restoreGateState = .delayedLowBattery
-                processKiller.restoreGateReason = .lowBattery
-                actionCtx.log("电量不足(<20%)，自动恢复延缓，待恢复列表保留")
-                postSystemNotification(loc("Battery low, restore delayed (<20%)", "电量不足，恢复延缓（<20%）"))
-                // No cooldown: the >=20% battery subscription resumes restore.
-                powerActionInProgress = false
-                syncLowBatteryGateTimer()
-            } else if isChargerPowerInsufficient {
-                // AC-807: the adapter cannot cover the recommended minimum.
-                holdAutoRestoreForChargerPower(context: actionCtx)
+                if isChargerPowerInsufficient {
+                    // AC-807: 弱充电器 + 低电量 → 归因为「功率不足」（换充电器是
+                    // 可执行的建议）；电量回到 20% 以上即放行（用户口径）。
+                    holdAutoRestoreForChargerPower(context: actionCtx)
+                } else {
+                    processKiller.restoreGateReason = .lowBattery
+                    actionCtx.log("电量不足(<20%)，自动恢复延缓，待恢复列表保留")
+                    postSystemNotification(loc("Battery low, restore delayed (<20%)", "电量不足，恢复延缓（<20%）"))
+                    // No cooldown: the >=20% battery subscription resumes restore.
+                    powerActionInProgress = false
+                    syncLowBatteryGateTimer()
+                }
             } else if isChargerPowerUnconfirmed {
                 // AC-808: delivered power is unusable — do not restore blind.
-                // The copy follows the readings (reading vs. not supplying).
+                // The copy follows the readings (unread / reading / not supplying).
                 holdAutoRestoreForUnusableChargerPower(context: actionCtx)
             } else {
+                clearChargerGateTimers()
                 processKiller.restoreGateState = .idle
                 processKiller.restoreSequential(using: appLister.apps, manual: false, context: actionCtx) { [weak self] in
                     self?.appLister.refreshAppList()
@@ -812,103 +816,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         let now = Date()
         powerFlipTimes.append(now)
         powerFlipTimes = powerFlipTimes.filter { $0 >= now.addingTimeInterval(-10) }
-    }
-
-    /// Handles a battery-percentage change: low-battery gating (AC-601/602),
-    /// decline warnings (AC-615~617), manual-override suppression (AC-618).
-    private func handleBatteryPercentageChange(_ pct: Double) {
-        let now = Date()
-        batterySnapshots.append((now, pct))
-        batterySnapshots = batterySnapshots.filter { $0.time >= now.addingTimeInterval(-10) }
-
-        // Manual restore running: ignore auto pause/gating (AC-618).
-        guard !processKiller.manualRestoreOverride else { return }
-
-        // Contact issue pending: hold all auto gate/restore decisions until the
-        // user resolves the dialog (AC-614).
-        guard !contactIssue else { return }
-
-        // Restore context: a restore in progress / just completed. An interrupt
-        // during restore pauses (AC-617, `.paused`); an initial low-battery drop
-        // on AC is a plain low-battery gate (`.lowBattery`, auto-resumes at >=20%).
-        let restoreContext = processKiller.isRestoring
-            || processKiller.restoreGateState == .restoring
-            || processKiller.restoreGateState == .completed
-
-        // AC-617: below 20% while restoring on AC -> pause auto-restore.
-        if shouldDelayAutoRestore(batteryPercentage: pct) {
-            if !batteryMonitor.isOnBattery && processKiller.restoreGateState != .delayedLowBattery {
-                processKiller.restoreGateState = .delayedLowBattery
-                processKiller.restoreGateReason = restoreContext ? .paused : .lowBattery
-                postSystemNotification(loc("Battery low, auto-restore paused", "电量不足，自动恢复已暂停"))
-            }
-            rapidDeclineNotified = false
-            return
-        }
-
-        // AC-615/616: decline / rapid-decline over the sliding window. Only
-        // meaningful while on AC (weak charger / high consumption during the
-        // restore); on battery, natural drain is the expected state.
-        let deltaStatus = analyzeBatteryDelta(
-            snapshots: batterySnapshots, now: now,
-            onAC: !batteryMonitor.isOnBattery)
-        if deltaStatus.declining {
-            // AC-615 is restore-context specific ("恢复后电量下降"): only pause
-            // + notify "电源不足" when a restore is in progress or just finished.
-            // An idle AC decline (weak charger, no restore) is the charger-
-            // insufficient case (AC-619) and must NOT pause the gate (S5).
-            if restoreContext && processKiller.restoreGateState != .delayedLowBattery {
-                // AC-807: a restore that drains the battery on AC means the
-                // charger cannot cover the added load — the same actionable
-                // root cause as the static check, so name it that way.
-                processKiller.restoreGateState = .delayedLowBattery
-                processKiller.restoreGateReason = .insufficientCharger
-                chargerPowerNotified = true
-                postSystemNotification(powerHintBody(loc("Charger power insufficient — use a higher power charger",
-                                                         "充电器功率不足，请更换更大功率的充电器进行充电")))
-            }
-            if deltaStatus.rapidDecline && !rapidDeclineNotified {
-                rapidDeclineNotified = true
-                postSystemNotification(loc("Power consumption high — check connected apps", "消耗过大，建议处理"))
-            }
-            // AC-619: below 80% yet still draining while on AC -> the charger
-            // cannot keep up; name the root cause and suggest a larger charger.
-            if shouldWarnChargerPower(batteryPercentage: pct,
-                                      onAC: !batteryMonitor.isOnBattery,
-                                      declining: true)
-                && !chargerPowerNotified {
-                chargerPowerNotified = true
-                postSystemNotification(powerHintBody(loc("Charger power insufficient — use a higher power charger",
-                                                         "充电器功率不足，请更换更大功率的充电器进行充电")))
-            }
-        } else {
-            rapidDeclineNotified = false
-            chargerPowerNotified = false
-        }
-
-        // AC-602: gate cleared (>=20% on AC, not already restoring) -> resume
-        // the auto-restore sequence. Routed through the power queue so the
-        // restore respects the in-progress mutex and 30s cooldown (S4).
-        // Only a `.lowBattery` gate auto-resumes (B1); a user-paused gate stays held.
-        if !batteryMonitor.isOnBattery && !shouldDelayAutoRestore(batteryPercentage: pct)
-            && processKiller.restoreGateState == .delayedLowBattery
-            && processKiller.restoreGateReason == .lowBattery
-            && !processKiller.isRestoring {
-            processKiller.restoreGateState = .idle
-            postSystemNotification(powerHintBody(loc("Battery sufficient, restore started", "电量充足，开始恢复")))
-            queuePowerAction(isOnBattery: false)
-        }
-
-        // AC-807/808: the charger gate clears once the adapter covers the
-        // minimum again, reports real input power, and the battery stopped
-        // draining. The hold's copy is refreshed first so it tracks the
-        // readings instead of freezing on the state seen at plug-in time.
-        updateChargerPowerHoldReason()
-        if shouldClearChargerPowerGate(declining: deltaStatus.declining) {
-            // 3s 复检后才放行：读数会在 0 与几瓦之间抖动（AC-808 真机）。
-            confirmChargerPowerThenRestore()
-        }
-        syncLowBatteryGateTimer()
     }
 
     /// Starts/stops the low-battery gate polling timer (B1): active only while

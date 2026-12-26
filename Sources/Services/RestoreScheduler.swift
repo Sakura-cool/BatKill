@@ -57,14 +57,23 @@ enum RestoreGateReason: Equatable {
     /// the restore itself drained the battery while on AC (AC-807, v0.2.8):
     /// auto-restore is held until the charger is swapped / the drain stops.
     case insufficientCharger
-    /// The delivered power is not measured yet (AC-808, v0.2.8): the reading is
-    /// missing, or below 5W while the battery is NOT draining (telemetry
-    /// warm-up). This is a wait, not a verdict, so it gets neutral copy.
+    /// Nothing was read at all yet (AC-808, v0.2.8): right after plugging in
+    /// `SystemPowerIn` is absent, so the copy says the charger power has not
+    /// been read and that the verdict waits for a reading.
+    case chargerPowerUnread
+    /// A reading below 5W arrived but the battery current is not known yet
+    /// (AC-808, v0.2.8): still a wait, not a verdict, so the copy only says it
+    /// is reading the charger power.
     case chargerPowerPending
     /// The adapter is attached but delivering ~nothing while the battery IS
     /// draining (AC-808, v0.2.8): "plugged in" does not mean "powered". Copy
     /// says the charger is not supplying, which is what the readings show.
     case chargerNotSupplying
+    /// The readings never became usable within the wait budget (AC-808, v0.2.8):
+    /// treated as a failure, NOT as a reason to release — releasing would
+    /// restore apps while the Mac may still be running off the battery. Held
+    /// until the charger is plugged in again, which re-runs the judgement.
+    case chargerPowerReadFailed
 }
 
 // MARK: - Gated Restore Copy (v0.2.8, AC-806)
@@ -91,13 +100,62 @@ func gatePausedExplanation(reason: RestoreGateReason,
     case .insufficientCharger:
         return translate("\(count) app(s) paused: charger power insufficient",
                          "因充电器功率不足，\(count) 个应用暂停恢复")
+    case .chargerPowerUnread:
+        return translate("\(count) app(s) on hold: charger power not read yet",
+                         "暂未读取到充电器充电功率，\(count) 个应用暂缓恢复")
     case .chargerPowerPending:
         return translate("\(count) app(s) on hold: reading charger power",
                          "正在读取充电器功率，\(count) 个应用恢复暂缓")
     case .chargerNotSupplying:
         return translate("\(count) app(s) on hold: charger not supplying power",
                          "充电器未在供电，\(count) 个应用恢复暂缓")
+    case .chargerPowerReadFailed:
+        return translate("\(count) app(s) paused: charger power unreadable",
+                         "充电器功率读取失败，\(count) 个应用暂停恢复")
     }
+}
+
+/// Second caption line under the popover explanation: what the hold is
+/// waiting for before it can decide (AC-808). Only the two waiting states have
+/// a next step — the others are verdicts (insufficient / not supplying /
+/// battery / user pause) with nothing left to read. Returns nil so the view
+/// renders a single line.
+func gatePausedNextStep(reason: RestoreGateReason,
+                        translate: (String, String) -> String) -> String? {
+    switch reason {
+    case .chargerPowerUnread:
+        return translate("Waiting for a power reading before deciding",
+                         "待读取到功率后再进行判定")
+    case .chargerPowerPending:
+        return translate("Waiting for battery current readings before deciding",
+                         "待读取到电量变化信息后再进行判定")
+    case .chargerPowerReadFailed:
+        return translate("Replug the charger to judge again",
+                         "请重新插拔充电器后再进行判定")
+    case .lowBattery, .paused, .contactIssue, .insufficientCharger, .chargerNotSupplying:
+        return nil
+    }
+}
+
+/// Whether the reason is one of the "waiting for a usable reading" holds
+/// (AC-808): the only states that may still turn into a usable reading (and
+/// the only ones whose copy names what it is waiting for). The read-failure
+/// state is excluded: it is terminal until the charger is plugged in again.
+func isChargerPowerWaitReason(_ reason: RestoreGateReason) -> Bool {
+    reason == .chargerPowerUnread
+        || reason == .chargerPowerPending
+        || reason == .chargerNotSupplying
+}
+
+/// The hold reason for an unusable delivered-power reading (AC-808), or nil
+/// when the reading is usable (>= 5W) and no hold applies. Splits the three
+/// states apart so each gets honest copy: nothing read yet, read but the
+/// battery current is unknown, read while the battery is draining.
+func chargerHoldReason(inputWatts: Double?, amperageMilliamps: Double?) -> RestoreGateReason? {
+    guard chargerPowerUnconfirmed(inputWatts: inputWatts) else { return nil }
+    if inputWatts == nil { return .chargerPowerUnread }
+    if batteryIsDraining(amperageMilliamps: amperageMilliamps) { return .chargerNotSupplying }
+    return .chargerPowerPending
 }
 
 // MARK: - Restore Notification Mode (v0.2.6)
@@ -217,13 +275,14 @@ func shouldDelayAutoRestore(batteryPercentage: Double) -> Bool {
     batteryPercentage < 20
 }
 
-/// Whether the connected charger cannot even cover this Mac's recommended
-/// minimum wattage (AC-807). A 10% tolerance absorbs the common
-/// "67W adapter reported as 65W" nominal gap, while a 30W adapter on a 67W
-/// model still counts as insufficient. Unknown inputs never gate, so an
-/// unreadable adapter or an unknown model can never hold the restore.
+/// Whether the connected charger is far below this Mac's recommended minimum
+/// wattage (AC-807). Half of the recommendation is the line (user 口径
+/// 2026-12-26): a 30W adapter on a 67W model counts, while the recommended
+/// size itself and anything near it does not — the recommendation is what fast
+/// charging wants, not what running the Mac needs. Unknown inputs never gate,
+/// so an unreadable adapter or an unknown model can never hold the restore.
 func chargerIsInsufficient(ratedWatts: Double?, recommendedWatts: Double?,
-                           tolerance: Double = 0.9) -> Bool {
+                           tolerance: Double = 0.5) -> Bool {
     guard let rated = ratedWatts, let recommended = recommendedWatts,
           rated > 0, recommended > 0 else { return false }
     return rated < recommended * tolerance

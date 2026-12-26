@@ -2,17 +2,21 @@
 //  BatKill
 //
 //  Charger restore gates (v0.2.8 CHANGE-093 / CHANGE-094):
-//  - AC-807: hold auto-restore while the adapter cannot cover this Mac's
-//    recommended minimum wattage, or while a restore drains the battery.
-//  - AC-808: hold it too while the delivered power is not usable. Two distinct
-//    states, each with its own honest copy, because they mean different things:
-//      * `.chargerPowerPending`  — no reading, or <5W with the battery NOT
-//        draining: telemetry is still warming up, so the copy only says it is
-//        reading the charger power.
-//      * `.chargerNotSupplying`  — <5W while the battery IS draining: the plug
-//        is attached but the adapter delivers nothing, so the copy says so.
-//    The reason follows the readings: it switches as soon as the state changes
-//    (AC-808), never up front.
+//  - AC-807: while the battery is also below 20%, hold auto-restore when the
+//    adapter is far below this Mac's recommended minimum wattage (< 50%), or
+//    while a restore itself drains the battery. From 20% up the restore runs
+//    anyway (用户口径 2026-12-26): a weak charger only makes it slower.
+//  - AC-808: hold it too while the delivered power is not usable, in three
+//    states that mean different things:
+//      * `.chargerPowerUnread`     — nothing read yet: the copy says the charger
+//        power has not been read and waits for a reading.
+//      * `.chargerPowerPending`    — <5W and the battery current is still
+//        unknown: the copy says it is reading, and waits for the current.
+//      * `.chargerNotSupplying`    — <5W while the battery IS draining: the plug
+//        is attached but the adapter delivers nothing, so it never releases.
+//    None of these expires on a timer (用户口径 2026-12-26): the verdict waits
+//    for the readings instead of guessing. The reason follows the readings —
+//    it switches only when the state changes, never up front.
 //
 //  Extracted from `AppDelegate` (which sits on SwiftLint's 1000-line
 //  file_length gate): the decisions stay short enough to read at a glance and
@@ -21,46 +25,168 @@
 import Foundation
 
 extension AppDelegate {
-    /// How long the "reading charger power" hold may last before releasing
-    /// anyway (AC-808): 90s covers the ~30s telemetry warm-up after plugging
-    /// in, yet still frees a dock that never reports input power. Only applies
-    /// while the battery is NOT draining — a real drain keeps holding.
-    static let chargerPowerPendingWaitLimit: TimeInterval = 90
+    /// How long an unusable reading may stay unresolved before it is judged a
+    /// failure (AC-808). Expiry does NOT release the gate — releasing would
+    /// restore apps while the Mac may still be running off the battery; it
+    /// stops the polling and waits for the charger to be plugged in again.
+    static let chargerPowerReadTimeout: TimeInterval = 90
 
-    /// True when the connected adapter cannot even cover this Mac's
-    /// recommended minimum wattage (AC-807 static check). Reads the adapter's
-    /// negotiated rating (AdapterDetails.Watts) against the per-model table;
-    /// either side unknown means "not insufficient" so an unreadable adapter
-    /// or an unlisted model never holds the restore.
+    /// True when the connected adapter is far below this Mac's recommended
+    /// minimum wattage (AC-807 static check): half of it. Either side unknown
+    /// means "not insufficient", so an unreadable adapter or an unlisted model
+    /// never holds the restore.
     var isChargerPowerInsufficient: Bool {
         chargerIsInsufficient(ratedWatts: powerLoadReader.chargerWatts(),
                               recommendedWatts: RecommendedCharger.currentMinimumWatts)
     }
 
+    /// The static hold applies only while the battery is also below 20%
+    /// (AC-807): from 20% up the restore runs even on a weak adapter.
+    var isChargerInsufficiencyHoldActive: Bool {
+        isChargerPowerInsufficient && batteryMonitor.batteryPercentage < 20
+    }
+
+    /// The hold reason for the current reading, or nil when the delivered power
+    /// is usable (≥ 5W) and nothing should hold the restore (AC-808).
+    var chargerPowerHoldReason: RestoreGateReason? {
+        chargerHoldReason(inputWatts: powerLoadReader.currentPowerWatts(),
+                          amperageMilliamps: powerLoadReader.batteryAmperageMilliamps())
+    }
+
     /// True when the delivered power is not usable yet (AC-808): no reading at
     /// all, or below 5W. This never claims the charger is too weak.
     var isChargerPowerUnconfirmed: Bool {
-        chargerPowerUnconfirmed(inputWatts: powerLoadReader.currentPowerWatts())
+        chargerPowerHoldReason != nil
     }
 
-    /// True when the adapter is attached but delivering ~nothing while the
-    /// battery IS draining (AC-808): the Mac is running off the battery, so
-    /// "on AC" is not "powered". Verified against instantaneous current so the
-    /// copy never accuses a healthy charger during telemetry warm-up.
-    var isChargerNotSupplying: Bool {
-        isChargerPowerUnconfirmed
-            && batteryIsDraining(amperageMilliamps: powerLoadReader.batteryAmperageMilliamps())
+    /// Handles a battery-percentage change: low-battery gating (AC-601/602),
+    /// decline warnings (AC-615~617), manual-override suppression (AC-618),
+    /// and the charger gates (AC-807/808).
+    func handleBatteryPercentageChange(_ pct: Double) {
+        let now = Date()
+        batterySnapshots.append((now, pct))
+        batterySnapshots = batterySnapshots.filter { $0.time >= now.addingTimeInterval(-10) }
+
+        // Manual restore running: ignore auto pause/gating (AC-618).
+        guard !processKiller.manualRestoreOverride else { return }
+
+        // Contact issue pending: hold all auto gate/restore decisions until the
+        // user resolves the dialog (AC-614).
+        guard !contactIssue else { return }
+
+        // Restore context: a restore in progress / just completed. An interrupt
+        // during restore pauses (AC-617, `.paused`); an initial low-battery drop
+        // on AC is a plain low-battery gate (`.lowBattery`, auto-resumes at >=20%).
+        let restoreContext = processKiller.isRestoring
+            || processKiller.restoreGateState == .restoring
+            || processKiller.restoreGateState == .completed
+
+        // AC-617: below 20% while restoring on AC -> pause auto-restore.
+        if shouldDelayAutoRestore(batteryPercentage: pct) {
+            holdForLowBattery(restoreContext: restoreContext)
+            return
+        }
+
+        // AC-615/616: decline / rapid-decline over the sliding window. Only
+        // meaningful while on AC (weak charger / high consumption during the
+        // restore); on battery, natural drain is the expected state.
+        let deltaStatus = analyzeBatteryDelta(
+            snapshots: batterySnapshots, now: now,
+            onAC: !batteryMonitor.isOnBattery)
+        handleDeclineWarnings(pct: pct, status: deltaStatus, restoreContext: restoreContext)
+
+        resumeLowBatteryGateIfNeeded(pct: pct)
+
+        // AC-807/808: the charger gate clears once the adapter covers the
+        // minimum again, reports real input power, and the battery stopped
+        // draining. The hold's copy is refreshed first so it tracks the
+        // readings instead of freezing on the state seen at plug-in time.
+        updateChargerPowerHoldReason()
+        if shouldClearChargerPowerGate(declining: deltaStatus.declining) {
+            // 3s 复检后才放行：读数会在 0 与几瓦之间抖动（AC-808 真机）。
+            confirmChargerPowerThenRestore()
+        }
+        syncLowBatteryGateTimer()
     }
 
-    /// Holds auto-restore because the charger is too weak (AC-807): the pending
-    /// list is kept, the user is told to use a bigger charger, and the gate
-    /// poll is armed so the restore resumes by itself once the adapter covers
-    /// the minimum again and the battery stops draining.
+    /// AC-617 / AC-807: below 20% on AC holds the restore; a weak charger is
+    /// the more actionable cause, so it wins the copy.
+    private func holdForLowBattery(restoreContext: Bool) {
+        defer { rapidDeclineNotified = false }
+        guard !batteryMonitor.isOnBattery,
+              processKiller.restoreGateState != .delayedLowBattery else { return }
+        processKiller.restoreGateState = .delayedLowBattery
+        if isChargerPowerInsufficient {
+            holdAutoRestoreForChargerPower(context: LogContext(name: "batteryChange"))
+        } else {
+            processKiller.restoreGateReason = restoreContext ? .paused : .lowBattery
+            postSystemNotification(loc("Battery low, auto-restore paused", "电量不足，自动恢复已暂停"))
+        }
+    }
+
+    /// AC-615~619: decline warnings on AC (restore-context pause, rapid
+    /// decline, weak-charger hint).
+    private func handleDeclineWarnings(pct: Double, status: BatteryDeltaStatus,
+                                       restoreContext: Bool) {
+        guard status.declining else {
+            rapidDeclineNotified = false
+            chargerPowerNotified = false
+            return
+        }
+        // AC-615 is restore-context specific ("恢复后电量下降"): only pause
+        // + notify "电源不足" when a restore is in progress or just finished.
+        // An idle AC decline (weak charger, no restore) is the charger-
+        // insufficient case (AC-619) and must NOT pause the gate (S5).
+        if restoreContext && processKiller.restoreGateState != .delayedLowBattery {
+            // AC-807: a restore that drains the battery on AC means the
+            // charger cannot cover the added load — the same actionable
+            // root cause as the static check, so name it that way.
+            processKiller.restoreGateState = .delayedLowBattery
+            processKiller.restoreGateReason = .insufficientCharger
+            chargerPowerNotified = true
+            postSystemNotification(powerHintBody(loc("Charger power insufficient — use a higher power charger",
+                                                     "充电器功率不足，请更换更大功率的充电器进行充电")))
+        }
+        if status.rapidDecline && !rapidDeclineNotified {
+            rapidDeclineNotified = true
+            postSystemNotification(loc("Power consumption high — check connected apps", "消耗过大，建议处理"))
+        }
+        // AC-619: below 80% yet still draining while on AC -> the charger
+        // cannot keep up; name the root cause and suggest a larger charger.
+        if shouldWarnChargerPower(batteryPercentage: pct,
+                                  onAC: !batteryMonitor.isOnBattery,
+                                  declining: true)
+            && !chargerPowerNotified {
+            chargerPowerNotified = true
+            postSystemNotification(powerHintBody(loc("Charger power insufficient — use a higher power charger",
+                                                     "充电器功率不足，请更换更大功率的充电器进行充电")))
+        }
+    }
+
+    /// AC-602: at >= 20% on AC the plain low-battery gate resumes by itself.
+    /// Only `.lowBattery` resumes here (B1); a user pause or a charger gate
+    /// keeps holding.
+    private func resumeLowBatteryGateIfNeeded(pct: Double) {
+        guard !batteryMonitor.isOnBattery,
+              !shouldDelayAutoRestore(batteryPercentage: pct),
+              processKiller.restoreGateState == .delayedLowBattery,
+              processKiller.restoreGateReason == .lowBattery,
+              !processKiller.isRestoring else { return }
+        clearChargerGateTimers()
+        processKiller.restoreGateState = .idle
+        postSystemNotification(powerHintBody(loc("Battery sufficient, restore started", "电量充足，开始恢复")))
+        queuePowerAction(isOnBattery: false)
+    }
+
+    /// Holds auto-restore because the charger is far too weak for the battery
+    /// level (AC-807): the pending list is kept, the user is told to use a
+    /// bigger charger, and the 30s poll releases the hold once the battery is
+    /// back above 20% or a stronger adapter arrives.
     func holdAutoRestoreForChargerPower(context: LogContext) {
         processKiller.restoreGateState = .delayedLowBattery
         processKiller.restoreGateReason = .insufficientCharger
         chargerPowerNotified = true
-        context.log("充电器功率不足（额定 < 本机推荐×90%），自动恢复延缓，待恢复列表保留")
+        context.log("充电器功率不足（额定 < 本机推荐×50%）且电量 <20%，自动恢复延缓，待恢复列表保留")
         postSystemNotification(powerHintBody(loc("Charger power insufficient — use a higher power charger",
                                                  "充电器功率不足，请更换更大功率的充电器进行充电")))
         // No cooldown: the 30s gate poll resumes the restore on its own.
@@ -70,62 +196,101 @@ extension AppDelegate {
 
     /// Holds auto-restore while the delivered power is unusable (AC-808)
     /// instead of restoring blind, and picks the copy that matches what the
-    /// readings actually show — "reading the charger power" while nothing is
-    /// measured yet, "charger not supplying power" once the battery is draining
-    /// on an attached adapter. The reason is refreshed on every battery
-    /// callback, so it changes only when the state changes.
+    /// readings actually show: nothing read yet, read but the battery current
+    /// unknown, or attached while the battery is draining. The reason is
+    /// refreshed on every battery callback, so it changes only when the state
+    /// changes.
     func holdAutoRestoreForUnusableChargerPower(context: LogContext) {
         processKiller.restoreGateState = .delayedLowBattery
-        let notSupplying = isChargerNotSupplying
-        processKiller.restoreGateReason = notSupplying ? .chargerNotSupplying : .chargerPowerPending
-        chargerPowerPendingSince = notSupplying ? nil : Date()
+        guard let reason = chargerPowerHoldReason else { return }
+        processKiller.restoreGateReason = reason
         let reading = powerLoadReader.currentPowerWatts().map { String(format: "%.2fW", $0) } ?? "未读到"
         let amperage = powerLoadReader.batteryAmperageMilliamps()
             .map { String(format: "%.0fmA", $0) } ?? "未读到"
-        if notSupplying {
+        switch reason {
+        case .chargerNotSupplying:
+            chargerPowerWaitTimer?.invalidate()
+            chargerPowerWaitTimer = nil
             context.log("实际输入 \(reading)（<5W）、电池电流 \(amperage)（放电中），充电器未在供电，恢复暂缓")
             postSystemNotification(powerHintBody(loc("Charger not supplying power — check the cable",
                                                      "充电器未在供电，请检查充电线是否插稳")))
-        } else {
-            context.log("实际输入 \(reading)（<5W 或未读到）、电池电流 \(amperage)，功率未确认，恢复暂缓，待读到真实功率再继续")
+        case .chargerPowerUnread:
+            context.log("未读取到充电器功率、电池电流 \(amperage)，暂缓恢复，待读到功率后再判定")
+            postSystemNotification(powerHintBody(loc("Charger power not read yet — restore on hold",
+                                                     "暂未读取到充电器充电功率，恢复暂缓")))
+        default:
+            context.log("实际输入 \(reading)（<5W）、电池电流 \(amperage)，功率未确认，恢复暂缓，待读到电量变化信息再判定")
             postSystemNotification(powerHintBody(loc("Reading charger power — restore on hold",
                                                      "正在读取充电器功率，恢复暂缓")))
+        }
+        if isChargerPowerWaitReason(reason) {
+            armChargerPowerWaitTimer()
         }
         powerActionInProgress = false
         syncLowBatteryGateTimer()
     }
 
     /// Keeps the hold's reason in step with the live readings (AC-808): while
-    /// held, the reason flips between "reading" and "not supplying" as the
-    /// battery current / input power change. No notification is re-sent — only
-    /// the state and copy update.
+    /// held for an unusable reading, the reason flips between "not read yet",
+    /// "reading" and "not supplying" as the input power / battery current
+    /// change. No notification is re-sent — only the state and copy update.
     func updateChargerPowerHoldReason() {
         guard processKiller.restoreGateState == .delayedLowBattery,
-              processKiller.restoreGateReason == .chargerPowerPending
-                || processKiller.restoreGateReason == .chargerNotSupplying else {
-            chargerPowerPendingSince = nil
-            return
-        }
-        let notSupplying = isChargerNotSupplying
-        let next: RestoreGateReason = notSupplying ? .chargerNotSupplying : .chargerPowerPending
-        if processKiller.restoreGateReason != next {
-            processKiller.restoreGateReason = next
-            chargerPowerPendingSince = notSupplying ? nil : Date()
-            logger("恢复门控原因更新: \(notSupplying ? "充电器未在供电" : "正在读取充电器功率")")
-            return
-        }
-        if notSupplying {
-            chargerPowerPendingSince = nil
-        } else if chargerPowerPendingSince == nil {
-            chargerPowerPendingSince = Date()
-        }
+              isChargerPowerWaitReason(processKiller.restoreGateReason),
+              let next = chargerPowerHoldReason,
+              processKiller.restoreGateReason != next else { return }
+        processKiller.restoreGateReason = next
+        logger("恢复门控原因更新: \(chargerPowerHoldLabel(next))")
     }
 
-    /// True when the "reading charger power" wait has lasted long enough to
-    /// stop trusting the telemetry (a dock that never reports must not block).
-    var chargerPowerPendingWaitExpired: Bool {
-        guard let since = chargerPowerPendingSince else { return false }
-        return Date().timeIntervalSince(since) >= AppDelegate.chargerPowerPendingWaitLimit
+    /// Arms the one-shot wait budget for an unusable reading (AC-808). Re-armed
+    /// on every fresh plug-in (the hold is re-established), so the 90s counts
+    /// the whole time the readings stayed unusable.
+    func armChargerPowerWaitTimer() {
+        chargerPowerWaitTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: AppDelegate.chargerPowerReadTimeout,
+                                         repeats: false) { [weak self] _ in
+            self?.chargerPowerWaitTimer = nil
+            self?.judgeChargerPowerReadFailed()
+        }
+        timer.tolerance = 5
+        chargerPowerWaitTimer = timer
+    }
+
+    /// The wait budget expired (AC-808): judge the reading as failed and keep
+    /// the gate held until the charger is plugged in again. Releasing on time
+    /// alone would restore apps while the Mac may still be drawing from the
+    /// battery (异常耗电), so this never clears the gate.
+    func judgeChargerPowerReadFailed() {
+        guard !batteryMonitor.isOnBattery,
+              processKiller.restoreGateState == .delayedLowBattery,
+              isChargerPowerWaitReason(processKiller.restoreGateReason) else { return }
+        processKiller.restoreGateReason = .chargerPowerReadFailed
+        logger("充电器功率读取超时（\(Int(AppDelegate.chargerPowerReadTimeout))s 未读到可用功率），判定读取失败，暂停恢复，待重新插拔充电器")
+        // 角落通知（用户口径）：只提示异常，不恢复；下一次插电重新判定。
+        menuBarManager?.showBriefNotification(
+            loc("This charge looks abnormal — check the charger and cable",
+                "本次充电存在异常，请检查充电器与连接"),
+            duration: 8)
+        // Nothing left to poll: the gate only re-judges on the next plug-in.
+        syncLowBatteryGateTimer()
+    }
+
+    /// Drops the gate's timers when it is released (restore started / unplug).
+    func clearChargerGateTimers() {
+        chargerPowerConfirmTimer?.invalidate()
+        chargerPowerConfirmTimer = nil
+        chargerPowerWaitTimer?.invalidate()
+        chargerPowerWaitTimer = nil
+    }
+
+    /// Chinese label of a hold reason, for the reason-change log line.
+    private func chargerPowerHoldLabel(_ reason: RestoreGateReason) -> String {
+        switch reason {
+        case .chargerPowerUnread: return "暂未读取到充电器功率"
+        case .chargerPowerPending: return "正在读取充电器功率"
+        default: return "充电器未在供电"
+        }
     }
 
     /// Whether the held gate is one the 30s poll must watch: the low-battery
@@ -134,8 +299,7 @@ extension AppDelegate {
     var chargerGateNeedsPoll: Bool {
         processKiller.restoreGateReason == .lowBattery
             || processKiller.restoreGateReason == .insufficientCharger
-            || processKiller.restoreGateReason == .chargerPowerPending
-            || processKiller.restoreGateReason == .chargerNotSupplying
+            || isChargerPowerWaitReason(processKiller.restoreGateReason)
     }
 
     /// Clears the charger gate after a short re-check (AC-808). The battery
@@ -149,20 +313,15 @@ extension AppDelegate {
         let timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
             guard let self else { return }
             self.chargerPowerConfirmTimer = nil
-            let draining = batteryIsDraining(
-                amperageMilliamps: self.powerLoadReader.batteryAmperageMilliamps())
-            // 90s 上限只对「正在读取且未放电」生效：不上报功率的扩展坞不能永久
-            // 拦住恢复；「未在供电」（在放电）没有上限，由用户处理。
-            let waitExpired = self.chargerPowerPendingWaitExpired && !draining
             guard !self.batteryMonitor.isOnBattery,
                   !self.processKiller.isRestoring,
                   self.processKiller.restoreGateState == .delayedLowBattery,
-                  !self.isChargerPowerInsufficient,
-                  !draining,
-                  !self.isChargerPowerUnconfirmed || waitExpired else {
+                  self.chargerPowerHoldReason == nil,
+                  !self.isChargerInsufficiencyHoldActive else {
                 logger("充电器功率复检未通过（读数回落或仍在放电），继续暂缓恢复")
                 return
             }
+            self.clearChargerGateTimers()
             self.processKiller.restoreGateState = .idle
             self.postSystemNotification(self.powerHintBody(
                 loc("Charger power sufficient, restore started", "充电功率充足，开始恢复")))
@@ -173,19 +332,25 @@ extension AppDelegate {
     }
 
     /// True once the charger gate may clear: still on AC, nothing restoring,
-    /// the gate is held for a charger reason, the battery stopped draining, the
-    /// adapter covers the minimum again, and a usable power reading arrived
-    /// (or the wait limit expired while nothing was draining).
+    /// the gate is held for a charger reason, the battery stopped draining, and
+    /// the condition that caused the hold is gone — a usable reading arrived
+    /// for the waiting states, a strong enough adapter (or ≥ 20% battery) for
+    /// the insufficient one.
     func shouldClearChargerPowerGate(declining: Bool) -> Bool {
-        let heldForCharger = processKiller.restoreGateReason == .insufficientCharger
-            || processKiller.restoreGateReason == .chargerPowerPending
-            || processKiller.restoreGateReason == .chargerNotSupplying
-        return !batteryMonitor.isOnBattery
-            && !processKiller.isRestoring
-            && processKiller.restoreGateState == .delayedLowBattery
-            && heldForCharger
-            && !declining
-            && !isChargerPowerInsufficient
-            && (!isChargerPowerUnconfirmed || chargerPowerPendingWaitExpired)
+        guard !batteryMonitor.isOnBattery,
+              !processKiller.isRestoring,
+              processKiller.restoreGateState == .delayedLowBattery,
+              !declining else { return false }
+        switch processKiller.restoreGateReason {
+        case .insufficientCharger:
+            // 静态（弱充电器）：换到够用的充电器，或电量回到 20% 以上即放行
+            // （用户口径：≥20% 一律依次恢复）；动态（恢复把电量拉下去）：上面已
+            // 要求止跌。
+            return !isChargerInsufficiencyHoldActive
+        case .chargerPowerUnread, .chargerPowerPending, .chargerNotSupplying:
+            return chargerPowerHoldReason == nil
+        default:
+            return false
+        }
     }
 }

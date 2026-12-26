@@ -115,7 +115,7 @@ struct PopoverView: View {
             // Contextual text explaining what the badge number means. When the
             // automatic restore is gated the icon turns into an orange warning
             // and the copy names the reason (v0.2.8 AC-806).
-            VStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Image(systemName: explanationIcon)
                         .foregroundColor(isRestoreGated ? .orange : .secondary)
@@ -124,6 +124,14 @@ struct PopoverView: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Spacer()
+                }
+                // AC-808: the waiting states name what they wait for; the
+                // read-failure state tells the user to replug the charger.
+                if let hint = gateNextStepText {
+                    Text(hint)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .padding(.leading, 16)
                 }
             }
 
@@ -354,13 +362,20 @@ struct PopoverView: View {
 
     /// Leading icon for the explanation line: a warning triangle while gated,
     /// otherwise the original battery / AC restore glyph.
+    /// Second caption line: what the hold is waiting for (AC-808).
+    private var gateNextStepText: String? {
+        guard isRestoreGated else { return nil }
+        return gatePausedNextStep(reason: processKiller.restoreGateReason) { lm.translate($0, $1) }
+    }
+
     private var explanationIcon: String {
         // "Reading charger power" is a wait, not a fault: keep the neutral AC
         // glyph instead of the orange warning triangle. "Charger not
         // supplying power" is a real fault, so it keeps the triangle (AC-808).
         if isRestoreGated {
-            return processKiller.restoreGateReason == .chargerPowerPending
-                ? "bolt.slash" : "exclamationmark.triangle.fill"
+            let waiting = processKiller.restoreGateReason == .chargerPowerPending
+                || processKiller.restoreGateReason == .chargerPowerUnread
+            return waiting ? "bolt.slash" : "exclamationmark.triangle.fill"
         }
         return batteryMonitor.isOnBattery ? "arrow.triangle.2.circlepath" : "bolt.slash"
     }
