@@ -34,6 +34,9 @@ private final class StubPowerReader: PowerProfileReading {
         externalChecks += 1
         return external
     }
+
+    /// Unused by the probe; present to satisfy the protocol (AC-808).
+    func batteryAmperageMilliamps() -> Double? { nil }
 }
 
 /// Captures scheduled work so tests drive the 1s ticks manually.

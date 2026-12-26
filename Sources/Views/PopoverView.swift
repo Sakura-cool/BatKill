@@ -355,7 +355,13 @@ struct PopoverView: View {
     /// Leading icon for the explanation line: a warning triangle while gated,
     /// otherwise the original battery / AC restore glyph.
     private var explanationIcon: String {
-        if isRestoreGated { return "exclamationmark.triangle.fill" }
+        // "Reading charger power" is a wait, not a fault: keep the neutral AC
+        // glyph instead of the orange warning triangle. "Charger not
+        // supplying power" is a real fault, so it keeps the triangle (AC-808).
+        if isRestoreGated {
+            return processKiller.restoreGateReason == .chargerPowerPending
+                ? "bolt.slash" : "exclamationmark.triangle.fill"
+        }
         return batteryMonitor.isOnBattery ? "arrow.triangle.2.circlepath" : "bolt.slash"
     }
 

@@ -132,8 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     /// AppleSmartBattery service on every battery tick.
     let powerLoadReader = PowerLoadReader()
 
-    /// When the charger gate started waiting for real input power (AC-808).
-    var chargerZeroWattSince: Date?
+    /// When the gate started waiting for a usable power reading (AC-808).
+    var chargerPowerPendingSince: Date?
 
     /// Whether a rapid battery decline (AC-616) was already notified, so the
     /// warning is not repeated on every subsequent snapshot.
@@ -789,9 +789,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             } else if isChargerPowerInsufficient {
                 // AC-807: the adapter cannot cover the recommended minimum.
                 holdAutoRestoreForChargerPower(context: actionCtx)
-            } else if isChargerNotDeliveringPower {
-                // AC-808: the charger reports ~0W input — do not restore blind.
-                holdAutoRestoreForChargerNotDelivering(context: actionCtx)
+            } else if isChargerPowerUnconfirmed {
+                // AC-808: delivered power is unusable — do not restore blind.
+                // The copy follows the readings (reading vs. not supplying).
+                holdAutoRestoreForUnusableChargerPower(context: actionCtx)
             } else {
                 processKiller.restoreGateState = .idle
                 processKiller.restoreSequential(using: appLister.apps, manual: false, context: actionCtx) { [weak self] in
@@ -898,8 +899,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
 
         // AC-807/808: the charger gate clears once the adapter covers the
         // minimum again, reports real input power, and the battery stopped
-        // draining.
-        updateChargerZeroWattWait()
+        // draining. The hold's copy is refreshed first so it tracks the
+        // readings instead of freezing on the state seen at plug-in time.
+        updateChargerPowerHoldReason()
         if shouldClearChargerPowerGate(declining: deltaStatus.declining) {
             processKiller.restoreGateState = .idle
             postSystemNotification(powerHintBody(loc("Charger power sufficient, restore started", "充电功率充足，开始恢复")))
@@ -911,12 +913,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     /// Starts/stops the low-battery gate polling timer (B1): active only while
     /// the gate is held on AC, invalidated on clear/unplug/manual override.
     func syncLowBatteryGateTimer() {
-        // Both the low-battery gate and the charger-insufficient gate recover
-        // on their own once the condition clears, so both need the poll.
-        let chargerGate = processKiller.restoreGateReason == .lowBattery
-            || processKiller.restoreGateReason == .insufficientCharger
+        // The held gates recover on their own once the condition clears, so
+        // each one needs the poll (see `chargerGateNeedsPoll`).
         let shouldPoll = processKiller.restoreGateState == .delayedLowBattery
-            && chargerGate
+            && chargerGateNeedsPoll
             && !batteryMonitor.isOnBattery
             && !processKiller.manualRestoreOverride
         if shouldPoll {

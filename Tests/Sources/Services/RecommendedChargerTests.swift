@@ -96,13 +96,22 @@ final class RecommendedChargerTests: TestCase {
             XCTAssertFalse(chargerIsInsufficient(ratedWatts: 61, recommendedWatts: 67))
         }
 
-        runTest("功率门控：实际输入 ≈0（插电后 telemetry 未就绪）判为未供电") {
-            XCTAssertTrue(chargerIsNotDelivering(inputWatts: 0))
-            XCTAssertTrue(chargerIsNotDelivering(inputWatts: 0.004), "0.004W 会显示成 0.00W")
-            XCTAssertTrue(chargerIsNotDelivering(inputWatts: 0.05))
-            XCTAssertFalse(chargerIsNotDelivering(inputWatts: 0.1))
-            XCTAssertFalse(chargerIsNotDelivering(inputWatts: 13.755))
-            XCTAssertFalse(chargerIsNotDelivering(inputWatts: nil), "读不到输入功率不拦（不误拦）")
+        runTest("功率未确认：读到 <5W 或未读到 → 暂缓（不判为功率不足）") {
+            XCTAssertTrue(chargerPowerUnconfirmed(inputWatts: 0))
+            XCTAssertTrue(chargerPowerUnconfirmed(inputWatts: 0.004), "0.004W 会显示成 0.00W")
+            XCTAssertTrue(chargerPowerUnconfirmed(inputWatts: 4.9))
+            XCTAssertFalse(chargerPowerUnconfirmed(inputWatts: 5), "5W 起视为已确认")
+            XCTAssertFalse(chargerPowerUnconfirmed(inputWatts: 13.755))
+            XCTAssertTrue(chargerPowerUnconfirmed(inputWatts: nil), "读不到也要等，不能盲目恢复")
+        }
+
+        runTest("功率未确认：电池在放电才算「充电器未在供电」（负电流）") {
+            XCTAssertTrue(batteryIsDraining(amperageMilliamps: -1250), "插着适配器却在放电")
+            XCTAssertTrue(batteryIsDraining(amperageMilliamps: -120))
+            XCTAssertFalse(batteryIsDraining(amperageMilliamps: -50), "0 附近属噪声，不判放电")
+            XCTAssertFalse(batteryIsDraining(amperageMilliamps: 0))
+            XCTAssertFalse(batteryIsDraining(amperageMilliamps: 1500), "正在充电不是放电")
+            XCTAssertFalse(batteryIsDraining(amperageMilliamps: nil), "读不到不判放电（不误拦）")
         }
 
         runTest("功率门控：读不到额定 / 机型未收录 / 非法值 → 不判定（不误拦）") {
@@ -132,14 +141,27 @@ final class RecommendedChargerTests: TestCase {
                            "因电源接触不良，2 个应用暂停恢复")
             XCTAssertEqual(gatePausedExplanation(reason: .insufficientCharger, count: 2, translate: zhCopy),
                            "因充电器功率不足，2 个应用暂停恢复")
+            // 功率未确认是「等待」而非「不足」：文案不得下断言。
+            XCTAssertEqual(gatePausedExplanation(reason: .chargerPowerPending, count: 2, translate: zhCopy),
+                           "正在读取充电器功率，2 个应用恢复暂缓")
+            XCTAssertFalse(gatePausedExplanation(reason: .chargerPowerPending, count: 2, translate: zhCopy)
+                            .contains("功率不足"), "未读到时不能说功率不足")
+            // 插着适配器却在放电：这是「未在供电」，与「功率不足」「正在读取」都不同。
+            XCTAssertEqual(gatePausedExplanation(reason: .chargerNotSupplying, count: 2, translate: zhCopy),
+                           "充电器未在供电，2 个应用恢复暂缓")
+            XCTAssertFalse(gatePausedExplanation(reason: .chargerNotSupplying, count: 2, translate: zhCopy)
+                            .contains("功率不足"), "实测无输入时不要说成功率不足")
         }
 
         runTest("门控文案：不再出现「将在接电时恢复」的承诺句") {
-            for reason in [RestoreGateReason.lowBattery, .paused, .contactIssue, .insufficientCharger] {
+            for reason in [RestoreGateReason.lowBattery, .paused, .contactIssue,
+                           .insufficientCharger, .chargerPowerPending, .chargerNotSupplying] {
                 let text = gatePausedExplanation(reason: reason, count: 5, translate: zhCopy)
                 XCTAssertFalse(text.contains("将在接电时恢复"),
                                "受约束时不得承诺自动恢复")
-                XCTAssertTrue(text.contains("暂停恢复"))
+                // 等待类原因用「恢复暂缓」，其余用「暂停恢复」，两者都不得承诺恢复。
+                XCTAssertTrue(text.contains("暂停恢复") || text.contains("恢复暂缓"),
+                              "门控文案要说明恢复未进行：\(text)")
             }
         }
 

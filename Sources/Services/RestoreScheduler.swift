@@ -54,10 +54,17 @@ enum RestoreGateReason: Equatable {
     /// battery — so the banner must not say "电量不足" (S5 文案误用修复).
     case contactIssue
     /// The connected charger cannot cover this Mac's recommended minimum, or
-    /// the restore itself drained the battery while on AC (AC-807, v0.2.8), or
-    /// the charger is not delivering power yet (AC-808): auto-restore is held
-    /// until the charger is swapped / the drain stops / power shows up.
+    /// the restore itself drained the battery while on AC (AC-807, v0.2.8):
+    /// auto-restore is held until the charger is swapped / the drain stops.
     case insufficientCharger
+    /// The delivered power is not measured yet (AC-808, v0.2.8): the reading is
+    /// missing, or below 5W while the battery is NOT draining (telemetry
+    /// warm-up). This is a wait, not a verdict, so it gets neutral copy.
+    case chargerPowerPending
+    /// The adapter is attached but delivering ~nothing while the battery IS
+    /// draining (AC-808, v0.2.8): "plugged in" does not mean "powered". Copy
+    /// says the charger is not supplying, which is what the readings show.
+    case chargerNotSupplying
 }
 
 // MARK: - Gated Restore Copy (v0.2.8, AC-806)
@@ -84,6 +91,12 @@ func gatePausedExplanation(reason: RestoreGateReason,
     case .insufficientCharger:
         return translate("\(count) app(s) paused: charger power insufficient",
                          "因充电器功率不足，\(count) 个应用暂停恢复")
+    case .chargerPowerPending:
+        return translate("\(count) app(s) on hold: reading charger power",
+                         "正在读取充电器功率，\(count) 个应用恢复暂缓")
+    case .chargerNotSupplying:
+        return translate("\(count) app(s) on hold: charger not supplying power",
+                         "充电器未在供电，\(count) 个应用恢复暂缓")
     }
 }
 
@@ -216,14 +229,24 @@ func chargerIsInsufficient(ratedWatts: Double?, recommendedWatts: Double?,
     return rated < recommended * tolerance
 }
 
-/// Whether the charger is not delivering power yet (AC-808). The battery
-/// telemetry field SystemPowerIn clears on every plug-in and only warms up
-/// ~30s later, so a ~0 reading right after plugging in means "telemetry not
-/// ready / no power flowing", not "insufficient charger". An unreadable value
-/// never holds the restore (we cannot tell, so we do not block).
-func chargerIsNotDelivering(inputWatts: Double?, threshold: Double = 0.1) -> Bool {
-    guard let input = inputWatts else { return false }
+/// Whether the charger's delivered power is still unknown (AC-808). The
+/// battery telemetry field SystemPowerIn clears on every plug-in and only
+/// warms up ~30s later, so a <5W reading (or no reading at all) right after
+/// plugging in means "not measured yet", NOT "insufficient charger" — the copy
+/// must stay neutral and only switch once a real reading arrives.
+func chargerPowerUnconfirmed(inputWatts: Double?, threshold: Double = 5) -> Bool {
+    guard let input = inputWatts else { return true }
     return input < threshold
+}
+
+/// Whether the Mac is drawing from the battery (AC-808): a negative
+/// instantaneous current means the attached adapter is not covering the load,
+/// so "on AC" alone must not be treated as "powered". A small tolerance
+/// (-50mA) absorbs sensor noise around 0. An unreadable value never claims a
+/// drain.
+func batteryIsDraining(amperageMilliamps: Double?, threshold: Double = -50) -> Bool {
+    guard let mA = amperageMilliamps else { return false }
+    return mA < threshold
 }
 
 /// The charger's output is insufficient when the battery is below 80% yet still

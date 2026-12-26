@@ -31,7 +31,7 @@
 - **状态栏通知** — 电源切换时在菜单栏下方显示简短通知
 - **推荐充电器功率** — 接电时弹出窗口电源行在「实际输入 / 额定」**同一行右对齐**显示本机最低推荐功率（如 `推荐 ≥67W`）：按 `sysctl hw.model` 查内置机型表（14 英寸 Pro 67W、16 英寸 Pro 140W、Air 13 英寸 30W / 15 英寸 35W；2026 机型用 Apple 明文最小值 70W / 94W / 60W），未收录机型不显示（v0.2.8，`RecommendedCharger.swift`；窗口宽度保持 260pt，英文侧显示 `≥67W` + `help` 完整口径）
 - **门控暂停文案** — 自动恢复被拦住时，弹出窗口说明句改为「因电量低于 20% / 因充电器功率不足 / 因自动恢复已暂停 / 因电源接触不良，n 个应用暂停恢复」并配橙色警告图标（v0.2.8，`gatePausedExplanation`）
-- **实际输入 0W 门控 + 显示口径** — 接电恢复前读到实际输入 <0.1W（插电后遥测清零期或充电器未供电）→ 暂缓恢复并提示，读到真实功率后自动继续，最多等约 90 秒；功率显示低于 0.01W 一律显示 `-`，不再出现会渲染成 `0.00W` 的读数（v0.2.8，CHANGE-094，`chargerIsNotDelivering`）
+- **功率不可用门控 + 显示口径** — 接电恢复前：读不到功率或 <5W 且电池未放电 → `.chargerPowerPending`「正在读取充电器功率，n 个应用恢复暂缓」（中性图标，90s 上限）；<5W 且电池在放电（`InstantAmperage < -50mA`）→ `.chargerNotSupplying`「充电器未在供电，n 个应用恢复暂缓」（警告三角，无超时）；原因随读数更新，读到 ≥5W 才清门控并按额定/电量走正常判定；功率显示低于 0.01W 一律显示 `-`，不再渲染成 `0.00W`（v0.2.8，CHANGE-094，`chargerPowerUnconfirmed` / `batteryIsDraining`）
 - **充电器功率不足门控** — 功率不足时同样不自动恢复（v0.2.8，CHANGE-093）：静态（充电器额定 < 本机推荐最小功率 × 0.9，容差吸收 67W 适配器上报 65W）或动态（恢复中接电仍下降）；解除条件为接电 + 额定达标 + 电量止跌，随后走电源队列恢复（30s 门控轮询）；未收录机型 / 读不到额定不判定（不误拦）
 - **幽灵记录自愈** — 待恢复列表中无法恢复的路径（非 `.app` 且不在应用列表）在恢复失败后自动清除并记 `清除不可恢复记录`，徽标可归零；`selectedAppPaths` 中磁盘上已不存在的路径在列表刷新时自动修剪（v0.2.8，BUG-010）
 - **充电器功率显示** — 接电时状态栏弹出窗口在交流电图标后显示「充电器实际输入 / 额定」功率（如 `26.69W / 65W`，**实际输入 0.01W 精度**）：**仅在弹出窗口打开期间采样、每 1s 刷新一次**，关闭面板或电池供电时完全不采样；**未就绪的一侧显示 `-` 占位（不显示 `0W`）**（v0.2.7，`ChargerPowerProbe` 复用 `PowerLoadReader`；`MenuBarManager.onPopoverClose` 兜底停止循环）
@@ -127,7 +127,7 @@ BatKill/
 | 充电器功率显示（弹出窗口） | `Services/ChargerPowerProbe.swift` + `Views/PopoverView.swift` | `ChargerPowerProbe.start()` / `stop()` / `sample()` |
 | 推荐充电器功率（按机型） | `Services/RecommendedCharger.swift` | `minimumWatts(forModel:)` / `label(forModel:)` / `currentLabel` |
 | 门控暂停文案 | `Services/RestoreScheduler.swift` | `gatePausedExplanation(reason:count:translate:)` |
-| 充电器功率不足门控 | `App/AppDelegate+ChargerGate.swift` + `Services/RestoreScheduler.swift` | `isChargerPowerInsufficient` / `holdAutoRestoreForChargerPower(context:)` / `shouldClearChargerPowerGate(declining:)` / `chargerIsInsufficient(ratedWatts:recommendedWatts:tolerance:)` / `chargerIsNotDelivering(inputWatts:threshold:)` / `isChargerNotDeliveringPower` |
+| 充电器功率不足门控 | `App/AppDelegate+ChargerGate.swift` + `Services/RestoreScheduler.swift` | `isChargerPowerInsufficient` / `holdAutoRestoreForChargerPower(context:)` / `shouldClearChargerPowerGate(declining:)` / `chargerIsInsufficient(ratedWatts:recommendedWatts:tolerance:)` / `chargerPowerUnconfirmed(inputWatts:threshold:)` / `batteryIsDraining(amperageMilliamps:threshold:)` / `isChargerPowerUnconfirmed` / `isChargerNotSupplying` |
 | 幽灵记录判定 / 清除 | `Services/RestoreScheduler.swift` + `Services/ProcessKiller.swift` | `isRestorablePath(_:in:)` / `clearUnrestorablePath(_:)` |
 | 国际化文案 | `Services/LocalizationManager.swift` | `translate(_:_:)` / `loc(_:_:)` |
 | 被杀应用的持久化列表 | `Services/ProcessKiller.swift` | `killedRestorePaths` (UserDefaults) |
@@ -152,7 +152,7 @@ BatKill/
 - **测试框架** — 轻量级自定义框架（`Tests/Sources/Core/TestFramework.swift`），无需 XCTest
 - **测试范围** — 模型层（AppItem、FanPreset、HardwareModels、ThresholdStore、RefreshIntervalStore）、刷新间隔换算纯函数和基础工具（Extensions、Localization）
 - **运行命令** — `bash Tests/run_tests.sh`
-- **测试数量** — 848 个断言（v0.2.8 新增 `RecommendedChargerTests`、`isRestorablePath` / `pruneMissingSelections` / 门控文案用例；v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
+- **测试数量** — 862 个断言（v0.2.8 新增 `RecommendedChargerTests`、`isRestorablePath` / `pruneMissingSelections` / 门控文案用例；v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
 
 ## 反模式（禁止）
 

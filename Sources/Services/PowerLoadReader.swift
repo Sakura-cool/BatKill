@@ -27,6 +27,9 @@ protocol PowerProfileReading {
     func chargerWatts() -> Double?
     /// Whether an external power source (charger) is connected.
     func isExternalConnected() -> Bool
+    /// Battery current in milliamps, signed: negative means the Mac is drawing
+    /// from the battery, so the adapter is not covering the load (AC-808).
+    func batteryAmperageMilliamps() -> Double?
 }
 
 /// Reads the power profile needed for slope-aware restore pacing.
@@ -87,6 +90,21 @@ final class PowerLoadReader: PowerProfileReading {
                   kCFAllocatorDefault, 0)?
                   .takeRetainedValue() else { return false }
         return (cf as? NSNumber)?.boolValue ?? false
+    }
+
+    /// Battery current in milliamps. Negative = discharging, i.e. the Mac is
+    /// running off the battery even though an adapter is attached (AC-808: the
+    /// plug is connected but nothing is being delivered). IOKit hands negative
+    /// values back as unsigned 64-bit numbers, so the bit pattern is
+    /// re-interpreted as signed here.
+    func batteryAmperageMilliamps() -> Double? {
+        guard isOpen,
+              let cf = IORegistryEntryCreateCFProperty(
+                  service, "InstantAmperage" as CFString,
+                  kCFAllocatorDefault, 0)?
+                  .takeRetainedValue(),
+              let num = cf as? NSNumber else { return nil }
+        return Double(Int64(bitPattern: num.uint64Value))
     }
 
     /// Battery health 0-1: FullChargeCapacity / DesignCapacity.
