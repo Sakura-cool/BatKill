@@ -6,14 +6,17 @@
 //    adapter is far below this Mac's recommended minimum wattage (< 50%), or
 //    while a restore itself drains the battery. From 20% up the restore runs
 //    anyway (用户口径 2026-12-26): a weak charger only makes it slower.
-//  - AC-808: hold it too while the delivered power is not usable, in three
-//    states that mean different things:
-//      * `.chargerPowerUnread`     — nothing read yet: the copy says the charger
+//  - AC-808: hold it too while the charger is not usable, in three states that
+//    mean different things. All three are judged on the **handshake power**
+//    (`AdapterDetails.Watts`) plus the battery current — never on the live
+//    `SystemPowerIn`, which reads 0.00W for long stretches even when the
+//    adapter is fine (真机 2026-12-26 23:51~23:56，握手 65W / 实时 0.00W):
+//      * `.chargerPowerUnread`     — no handshake yet: the copy says the charger
 //        power has not been read and waits for a reading.
-//      * `.chargerPowerPending`    — <5W and the battery current is still
-//        unknown: the copy says it is reading, and waits for the current.
-//      * `.chargerNotSupplying`    — <5W while the battery IS draining: the plug
-//        is attached but the adapter delivers nothing, so it never releases.
+//      * `.chargerPowerPending`    — handshake <5W and the battery is not
+//        draining: the copy says it is reading, and waits for the current.
+//      * `.chargerNotSupplying`    — the battery IS draining, whatever the
+//        handshake says: the plug is attached but the Mac runs off the battery.
 //    None of these expires on a timer (用户口径 2026-12-26): the verdict waits
 //    for the readings instead of guessing. The reason follows the readings —
 //    it switches only when the state changes, never up front.
@@ -46,10 +49,12 @@ extension AppDelegate {
         isChargerPowerInsufficient && batteryMonitor.batteryPercentage < 20
     }
 
-    /// The hold reason for the current reading, or nil when the delivered power
-    /// is usable (≥ 5W) and nothing should hold the restore (AC-808).
+    /// The hold reason for the current charger, or nil when the restore may go
+    /// ahead (AC-808). Judged on the **handshake power** (`AdapterDetails.Watts`),
+    /// not the live `SystemPowerIn`: 真机 2026-12-26 23:51~23:56 握手一直 65W，
+    /// 实时输入却整段读 0.00W，用实时功率判会把恢复永久拦住（用户口径）。
     var chargerPowerHoldReason: RestoreGateReason? {
-        chargerHoldReason(inputWatts: powerLoadReader.currentPowerWatts(),
+        chargerHoldReason(inputWatts: powerLoadReader.chargerWatts(),
                           amperageMilliamps: powerLoadReader.batteryAmperageMilliamps())
     }
 
@@ -204,6 +209,7 @@ extension AppDelegate {
         processKiller.restoreGateState = .delayedLowBattery
         guard let reason = chargerPowerHoldReason else { return }
         processKiller.restoreGateReason = reason
+        let handshake = powerLoadReader.chargerWatts().map { String(format: "%.0fW", $0) } ?? "未读到"
         let reading = powerLoadReader.currentPowerWatts().map { String(format: "%.2fW", $0) } ?? "未读到"
         let amperage = powerLoadReader.batteryAmperageMilliamps()
             .map { String(format: "%.0fmA", $0) } ?? "未读到"
@@ -211,15 +217,15 @@ extension AppDelegate {
         case .chargerNotSupplying:
             chargerPowerWaitTimer?.invalidate()
             chargerPowerWaitTimer = nil
-            context.log("实际输入 \(reading)（<5W）、电池电流 \(amperage)（放电中），充电器未在供电，恢复暂缓")
+            context.log("握手功率 \(handshake)、实际输入 \(reading)、电池电流 \(amperage)（放电中），充电器未在供电，恢复暂缓")
             postSystemNotification(powerHintBody(loc("Charger not supplying power — check the cable",
                                                      "充电器未在供电，请检查充电线是否插稳")))
         case .chargerPowerUnread:
-            context.log("未读取到充电器功率、电池电流 \(amperage)，暂缓恢复，待读到功率后再判定")
+            context.log("未读取到充电器握手功率、电池电流 \(amperage)，暂缓恢复，待读到功率后再判定")
             postSystemNotification(powerHintBody(loc("Charger power not read yet — restore on hold",
                                                      "暂未读取到充电器充电功率，恢复暂缓")))
         default:
-            context.log("实际输入 \(reading)（<5W）、电池电流 \(amperage)，功率未确认，恢复暂缓，待读到电量变化信息再判定")
+            context.log("握手功率 \(handshake)（<5W）、实际输入 \(reading)、电池电流 \(amperage)，功率未确认，恢复暂缓，待读到电量变化信息再判定")
             postSystemNotification(powerHintBody(loc("Reading charger power — restore on hold",
                                                      "正在读取充电器功率，恢复暂缓")))
         }

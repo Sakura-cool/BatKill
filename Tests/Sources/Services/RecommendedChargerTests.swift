@@ -117,16 +117,22 @@ final class RecommendedChargerTests: TestCase {
             XCTAssertFalse(batteryIsDraining(amperageMilliamps: nil), "读不到不判放电（不误拦）")
         }
 
-        runTest("等待态：读不到 → 未读取；<5W 且电流未知 → 正在读取；<5W 且放电 → 未在供电") {
+        runTest("门控判据用握手功率：握手 ≥5W 且未放电才放行，放电一律未在供电") {
+            // 入参是握手功率（AdapterDetails.Watts），不是实时 SystemPowerIn。
             XCTAssertEqual(chargerHoldReason(inputWatts: nil, amperageMilliamps: nil), .chargerPowerUnread)
             XCTAssertEqual(chargerHoldReason(inputWatts: nil, amperageMilliamps: -834), .chargerPowerUnread,
-                           "连功率都读不到时不说「未在供电」")
+                           "连握手功率都读不到时不说「未在供电」")
             XCTAssertEqual(chargerHoldReason(inputWatts: 0.004, amperageMilliamps: nil), .chargerPowerPending)
-            XCTAssertEqual(chargerHoldReason(inputWatts: 0.004, amperageMilliamps: 0), .chargerPowerPending,
-                           "没放电就只是等待，不下断言")
-            XCTAssertEqual(chargerHoldReason(inputWatts: 0.004, amperageMilliamps: -834), .chargerNotSupplying)
-            XCTAssertNil(chargerHoldReason(inputWatts: 13.2, amperageMilliamps: -834),
-                         "读到 ≥5W 就不再暂缓")
+            XCTAssertEqual(chargerHoldReason(inputWatts: 4.5, amperageMilliamps: 0), .chargerPowerPending,
+                           "握手不到 5W 且没放电 → 只是等待，不下断言")
+            XCTAssertEqual(chargerHoldReason(inputWatts: 4.5, amperageMilliamps: -834), .chargerNotSupplying)
+            XCTAssertEqual(chargerHoldReason(inputWatts: 65, amperageMilliamps: -824), .chargerNotSupplying,
+                           "握手 65W 但电池在放电 = 插着没供电（真机 23:51 场景）")
+            XCTAssertNil(chargerHoldReason(inputWatts: 65, amperageMilliamps: nil),
+                         "握手 65W 且电流未知 → 放行（实时输入 0.00W 不影响）")
+            XCTAssertNil(chargerHoldReason(inputWatts: 65, amperageMilliamps: 1500))
+            XCTAssertNil(chargerHoldReason(inputWatts: 5, amperageMilliamps: -50),
+                         "5W 边界算够用；-50mA 是噪声容差，不算放电")
         }
 
         runTest("等待态：只有「等待」类原因随读数变化，读取失败是终态") {

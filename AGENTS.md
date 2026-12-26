@@ -1,7 +1,7 @@
 # BatKill — 项目知识库
 
 **更新日期:** 2026-12-26
-**版本:** v0.2.8（CHANGE-089~095：幽灵待恢复记录修复 + 幽灵勾选修剪 + 推荐充电器功率 + 门控暂停文案 + 充电器功率不足门控 + 功率不可用门控 + 门控阈值/读取超时定档；v0.2.7 已发布 @ `9352ee7`）
+**版本:** v0.2.8（CHANGE-089~096：幽灵待恢复记录修复 + 幽灵勾选修剪 + 推荐充电器功率 + 门控暂停文案 + 充电器功率不足门控 + 功率不可用门控 + 门控阈值/读取超时定档 + 门控改用握手功率；v0.2.7 已发布 @ `9352ee7`）
 **技术栈:** Swift 5 / SwiftUI / AppKit / IOKit / Combine / AuthorizationServices
 **目标系统:** macOS 14.0+ (arm64 + x86_64)
 **Bundle ID:** com.batkill.app
@@ -31,7 +31,7 @@
 - **状态栏通知** — 电源切换时在菜单栏下方显示简短通知
 - **推荐充电器功率** — 接电时弹出窗口电源行在「实际输入 / 额定」**同一行右对齐**显示本机最低推荐功率（如 `推荐 ≥67W`）：按 `sysctl hw.model` 查内置机型表（14 英寸 Pro 67W、16 英寸 Pro 140W、Air 13 英寸 30W / 15 英寸 35W；2026 机型用 Apple 明文最小值 70W / 94W / 60W），未收录机型不显示（v0.2.8，`RecommendedCharger.swift`；窗口宽度保持 260pt，英文侧显示 `≥67W` + `help` 完整口径）
 - **门控暂停文案** — 自动恢复被拦住时，弹出窗口说明句按原因分档（8 档：电量不足 / 用户暂停 / 电源接触不良 / 功率不足 / 暂未读取 / 正在读取 / 未在供电 / 读取失败），两个等待态另加一行「待读取到…再判定」并用中性 `bolt.slash`，其余用橙色警告三角（v0.2.8，`gatePausedExplanation` / `gatePausedNextStep`；全表见 `versions/v0.2.8/product/gate-copy-matrix.md`）
-- **功率不可用门控 + 显示口径** — 接电恢复前按实测分三档：读不到 → `.chargerPowerUnread`「暂未读取到充电器充电功率」（+「待读取到功率后再进行判定」）；<5W 且电池电流未知 → `.chargerPowerPending`「正在读取充电器功率」（+「待读取到电量变化信息后再进行判定」，均中性图标）；<5W 且电池在放电（`InstantAmperage < -50mA`）→ `.chargerNotSupplying`「充电器未在供电」（警告三角，不放行）。前两档**满 90 秒判定失败** `.chargerPowerReadFailed`「充电器功率读取失败」+ 角落通知「本次充电存在异常，请检查充电器与连接」，**不放行**、等下次插电重新判定（轮询随之停止）；读到 ≥5W 经 3s 复检才清门控；功率显示低于 0.01W 一律显示 `-`（v0.2.8，CHANGE-094/095，`chargerHoldReason` / `batteryIsDraining`）
+- **功率不可用门控 + 显示口径** — 接电恢复前按实测分三档，**判据是握手功率**（`AdapterDetails.Watts`），实时 `SystemPowerIn` 只用于显示：握手读不到 → `.chargerPowerUnread`「暂未读取到充电器充电功率」（+「待读取到功率后再进行判定」）；握手 <5W 且电池未放电 → `.chargerPowerPending`「正在读取充电器功率」（+「待读取到电量变化信息后再进行判定」，均中性图标）；电池在放电（`InstantAmperage < -50mA`，无论握手多大）→ `.chargerNotSupplying`「充电器未在供电」（警告三角，不放行）。等待态**满 90 秒判定失败** `.chargerPowerReadFailed`「充电器功率读取失败」+ 角落通知「本次充电存在异常，请检查充电器与连接」，**不放行**、等下次插电重新判定（轮询随之停止）；握手 ≥5W 且止跌经 3s 复检才清门控；功率显示低于 0.01W 一律显示 `-`（v0.2.8，CHANGE-094/095，`chargerHoldReason` / `batteryIsDraining`）
 - **充电器功率不足门控** — 功率不足时同样不自动恢复，但**只在电量 <20% 时拦**（v0.2.8，CHANGE-093/095）：静态（电量 <20% 且额定 < 本机推荐最小功率 × 0.5）或动态（恢复中接电仍下降）；电量回到 ≥20%、或换上达标充电器、或电量止跌即解除，随后走电源队列恢复（30s 门控轮询）；电量 ≥20% 时弱充电器照常依次恢复；未收录机型 / 读不到额定不判定（不误拦）
 - **幽灵记录自愈** — 待恢复列表中无法恢复的路径（非 `.app` 且不在应用列表）在恢复失败后自动清除并记 `清除不可恢复记录`，徽标可归零；`selectedAppPaths` 中磁盘上已不存在的路径在列表刷新时自动修剪（v0.2.8，BUG-010）
 - **充电器功率显示** — 接电时状态栏弹出窗口在交流电图标后显示「充电器实际输入 / 额定」功率（如 `26.69W / 65W`，**实际输入 0.01W 精度**）：**仅在弹出窗口打开期间采样、每 1s 刷新一次**，关闭面板或电池供电时完全不采样；**未就绪的一侧显示 `-` 占位（不显示 `0W`）**（v0.2.7，`ChargerPowerProbe` 复用 `PowerLoadReader`；`MenuBarManager.onPopoverClose` 兜底停止循环）
@@ -152,7 +152,7 @@ BatKill/
 - **测试框架** — 轻量级自定义框架（`Tests/Sources/Core/TestFramework.swift`），无需 XCTest
 - **测试范围** — 模型层（AppItem、FanPreset、HardwareModels、ThresholdStore、RefreshIntervalStore）、刷新间隔换算纯函数和基础工具（Extensions、Localization）
 - **运行命令** — `bash Tests/run_tests.sh`
-- **测试数量** — 890 个断言（v0.2.8 新增 `RecommendedChargerTests`、`isRestorablePath` / `pruneMissingSelections` / 门控文案用例；v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
+- **测试数量** — 893 个断言（v0.2.8 新增 `RecommendedChargerTests`、`isRestorablePath` / `pruneMissingSelections` / 门控文案用例；v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
 
 ## 反模式（禁止）
 

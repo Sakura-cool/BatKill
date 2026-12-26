@@ -147,15 +147,25 @@ func isChargerPowerWaitReason(_ reason: RestoreGateReason) -> Bool {
         || reason == .chargerNotSupplying
 }
 
-/// The hold reason for an unusable delivered-power reading (AC-808), or nil
-/// when the reading is usable (>= 5W) and no hold applies. Splits the three
-/// states apart so each gets honest copy: nothing read yet, read but the
-/// battery current is unknown, read while the battery is draining.
+/// The hold reason for the charger (AC-808), or nil when the restore may go
+/// ahead. `inputWatts` is the **handshake power** (the wattage the adapter and
+/// the Mac negotiated, `AdapterDetails.Watts`), NOT the live input power: the
+/// live field (`SystemPowerIn`) sits at 0 through a whole session even while the
+/// adapter is fine (真机 2026-12-26 23:51~23:56：握手一直 65W、实时输入 0.00W),
+/// so judging on it would hold the restore forever.
+///
+/// - handshake missing → `.chargerPowerUnread` (nothing read yet)
+/// - handshake < 5W, battery not draining → `.chargerPowerPending` (still reading)
+/// - battery draining, whatever the handshake says → `.chargerNotSupplying`
+///   (plug attached but the Mac is running off the battery)
+/// - handshake ≥ 5W and not draining → nil (usable, release)
 func chargerHoldReason(inputWatts: Double?, amperageMilliamps: Double?) -> RestoreGateReason? {
-    guard chargerPowerUnconfirmed(inputWatts: inputWatts) else { return nil }
-    if inputWatts == nil { return .chargerPowerUnread }
-    if batteryIsDraining(amperageMilliamps: amperageMilliamps) { return .chargerNotSupplying }
-    return .chargerPowerPending
+    let draining = batteryIsDraining(amperageMilliamps: amperageMilliamps)
+    if chargerPowerUnconfirmed(inputWatts: inputWatts) {
+        guard inputWatts != nil else { return .chargerPowerUnread }
+        return draining ? .chargerNotSupplying : .chargerPowerPending
+    }
+    return draining ? .chargerNotSupplying : nil
 }
 
 // MARK: - Restore Notification Mode (v0.2.6)
@@ -288,11 +298,13 @@ func chargerIsInsufficient(ratedWatts: Double?, recommendedWatts: Double?,
     return rated < recommended * tolerance
 }
 
-/// Whether the charger's delivered power is still unknown (AC-808). The
-/// battery telemetry field SystemPowerIn clears on every plug-in and only
-/// warms up ~30s later, so a <5W reading (or no reading at all) right after
-/// plugging in means "not measured yet", NOT "insufficient charger" — the copy
-/// must stay neutral and only switch once a real reading arrives.
+/// Whether the handshake power is still unknown or below the usable floor
+/// (AC-808). Called with the adapter's negotiated wattage
+/// (`AdapterDetails.Watts`), which is what the charger reports once it has been
+/// identified — the live `SystemPowerIn` field is telemetry and reads 0.00W for
+/// long stretches while the adapter is fine. A missing reading, or one below
+/// 5W, means "not usable yet", NOT "insufficient charger": the copy stays
+/// neutral and only switches once a usable handshake arrives.
 func chargerPowerUnconfirmed(inputWatts: Double?, threshold: Double = 5) -> Bool {
     guard let input = inputWatts else { return true }
     return input < threshold
