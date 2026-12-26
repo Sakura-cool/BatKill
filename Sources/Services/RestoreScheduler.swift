@@ -180,14 +180,18 @@ func chargerPowerEvidence(totalWatts: Double?, portWatts: Double?) -> Double? {
     totalWatts ?? portWatts
 }
 
-/// What to do on AC power given the chargers' total wattage and the battery
-/// level (v0.2.8 CHANGE-103, 用户口径 2026-12-27):
+/// What to do on AC power given the chargers' total wattage, the battery level
+/// and whether the Mac is actually drawing from the battery (v0.2.8
+/// CHANGE-103/104, 用户口径 2026-12-27):
+/// - AC + battery draining (`notSupplying`, total power ≥5W) -> `.suspend`: the
+///   adapter is attached but delivers nothing, so the Mac runs on the battery
+///   while the selected apps would keep draining it — stop them exactly like a
+///   battery transition, regardless of the battery level;
 /// - AC + total power below 推荐×50% + battery below 20% -> `.suspend`: the Mac
-///   cannot charge while running the selected apps, so they are stopped exactly
-///   like a battery transition (several chargers plugged/unplugged can leave
-///   only a weak one behind);
-/// - AC + power is enough + apps were suspended earlier -> `.restore`: plugging
-///   in a stronger charger brings them back;
+///   cannot charge while running the selected apps (several chargers
+///   plugged/unplugged can leave only a weak one behind);
+/// - AC + supply is fine + apps were suspended earlier -> `.restore`; the
+///   exception is 功率不足 + 电量 <20%, which stays suspended (branch ②);
 /// - everything else -> `.none`: 电量 ≥20% 时什么都不做，弱充电器照常恢复。
 /// On battery the power queue owns the decision, so this returns `.none`.
 enum ChargerPowerDispatch: Equatable {
@@ -201,13 +205,18 @@ enum ChargerPowerDispatch: Equatable {
 let chargerInsufficiencyBatteryThreshold: Double = 20
 
 func chargerPowerDispatch(insufficient: Bool, batteryPercent: Double,
-                          onAC: Bool, suspended: Bool) -> ChargerPowerDispatch {
+                          onAC: Bool, suspended: Bool,
+                          notSupplying: Bool = false) -> ChargerPowerDispatch {
     guard onAC else { return .none }
+    // ①接电却在放电（CHANGE-104，用户口径 2026-12-27）：立刻挂起选中程序，
+    // 与电量无关 —— 机器实际在用电池跑，恢复只会加重掉电；恢复只等真正供电。
+    if notSupplying { return suspended ? .none : .suspend }
+    // ②功率不足 + 低电量：同样挂起（同一轮只做一次，避免每 5s 重复终止）。
     if insufficient {
-        // 同一轮挂起只做一次：等功率达标再走 .restore，避免每 5s 重复终止。
         guard !suspended else { return .none }
         return batteryPercent < chargerInsufficiencyBatteryThreshold ? .suspend : .none
     }
+    // ③供电正常：曾挂起就恢复。
     return suspended ? .restore : .none
 }
 

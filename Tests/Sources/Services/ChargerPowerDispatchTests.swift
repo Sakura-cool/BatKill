@@ -20,12 +20,16 @@ final class ChargerPowerDispatchTests: TestCase {
         testStrongChargerWithNothingSuspendedDoesNothing()
         testBatteryStateIsLeftToThePowerQueue()
         testThresholdIsHalfTheRecommendation()
+        testDrainingOnACDSuspendsRegardlessOfBattery()
+        testSupplyReturnedButChargerStillWeakStaysSuspended()
     }
 
     private func dispatch(insufficient: Bool, battery: Double, onAC: Bool = true,
-                          suspended: Bool = false) -> ChargerPowerDispatch {
+                          suspended: Bool = false,
+                          notSupplying: Bool = false) -> ChargerPowerDispatch {
         chargerPowerDispatch(insufficient: insufficient, batteryPercent: battery,
-                             onAC: onAC, suspended: suspended)
+                             onAC: onAC, suspended: suspended,
+                             notSupplying: notSupplying)
     }
 
     private func testWeakChargerBelow20Suspends() {
@@ -64,6 +68,26 @@ final class ChargerPowerDispatchTests: TestCase {
             XCTAssertEqual(self.dispatch(insufficient: true, battery: 10, onAC: false), .none)
             XCTAssertEqual(self.dispatch(insufficient: false, battery: 10, onAC: false,
                                          suspended: true), .none)
+        }
+    }
+
+    private func testDrainingOnACDSuspendsRegardlessOfBattery() {
+        runTest("接电却在放电 → 挂起选中程序（CHANGE-104，与电量无关）") {
+            XCTAssertEqual(self.dispatch(insufficient: false, battery: 80, notSupplying: true),
+                           .suspend, "65W 插着但机器在用电池：功率够也要挂起")
+            XCTAssertEqual(self.dispatch(insufficient: true, battery: 90, notSupplying: true),
+                           .suspend, "「未在供电」优先于功率不足判定")
+            XCTAssertEqual(self.dispatch(insufficient: false, battery: 80, suspended: true,
+                                         notSupplying: true), .none, "同一轮不重复终止")
+        }
+    }
+
+    private func testSupplyReturnedButChargerStillWeakStaysSuspended() {
+        runTest("供电恢复但功率不足 + 电量 <20% → 保持挂起（不恢复）") {
+            XCTAssertEqual(self.dispatch(insufficient: true, battery: 12, suspended: true), .none,
+                           "用户口径：除非同时功率不足 + 电量 <20%，否则供电恢复后恢复运行")
+            XCTAssertEqual(self.dispatch(insufficient: false, battery: 12, suspended: true), .restore,
+                           "功率达标后即使电量仍低也恢复（与 AC-617 的低电量门控各自独立）")
         }
     }
 

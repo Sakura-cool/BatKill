@@ -193,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     // MARK: - Auto-Kill Preference
 
     /// Convenience accessor for the `autoKillEnabled` user default.
-    private var autoKillEnabled: Bool {
+    var autoKillEnabled: Bool {
         UserDefaults.standard.bool(forKey: "autoKillEnabled")
     }
 
@@ -702,7 +702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     /// count ("还有几个待恢复"), independent of power state — previously it
     /// showed selected-and-running on battery, which disagreed with the
     /// pending list (bug: badge 2 but 0 pending on battery).
-    private func refreshBadge() {
+    func refreshBadge() {
         guard appLister.hasLoaded else { return }
         menuBarManager?.updateBadge(count: processKiller.pendingRestoreCount)
     }
@@ -800,7 +800,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             // like a battery transition. 电量 ≥20% 时什么都不做；换上够用的
             // 充电器后由 5s 充电器值守 + 3s 复检恢复。
             if isChargerInsufficiencyHoldActive {
-                suspendSelectedForInsufficientCharger(context: actionCtx)
+                suspendSelectedForChargerHold(reason: .insufficientCharger, context: actionCtx)
                 return
             }
             // Auto restore on AC power -- gated by low battery (AC-601/602).
@@ -915,33 +915,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     /// leave only a weak charger behind — the Mac then cannot carry the load,
     /// so the apps go down again. A strong enough charger later releases the
     /// hold through the 5s charger watch + 3s re-check.
-    func suspendSelectedForInsufficientCharger(context: LogContext) {
-        chargerSuspensionActive = true
-        processKiller.cancelRestore()
-        processKiller.restoreGateState = .delayedLowBattery
-        processKiller.restoreGateReason = .insufficientCharger
-        // Watch the chargers directly: removing one of several adapters does
-        // not flip the AC state, so no IOKit power event reports the change.
-        startChargerPowerRecoveryPoll()
-        guard processKiller.pendingRestoreCount == 0 else {
-            context.log("充电器功率不足（总功率 < 本机推荐×50% 且电量 <20%），选中程序已在挂起状态，不再重复终止")
-            powerActionInProgress = false
-            return
-        }
-        context.log("充电器功率不足（总功率 < 本机推荐×50% 且电量 <20%），挂起选中程序")
-        guard autoKillEnabled else {
-            context.log("autoKill 未启用，跳过挂起")
-            powerActionInProgress = false
-            return
-        }
-        postSystemNotification(powerHintBody(loc("Charger power insufficient — apps suspended",
-                                                 "充电器功率不足，已挂起选中程序")))
-        processKiller.killSelected(appLister.apps, context: context.child("killSelected")) { [weak self] in
-            self?.appLister.refreshAppList()
-            self?.refreshBadge()
-            self?.powerActionInProgress = false
-        }
-    }
 
     /// The charger became strong enough after a suspension (CHANGE-103, 用户口径
     /// 2026-12-27「后续接入或更换大功率充电器，实时功率达标进行判定进行恢复」):

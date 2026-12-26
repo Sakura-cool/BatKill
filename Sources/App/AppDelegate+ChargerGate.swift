@@ -376,16 +376,59 @@ extension AppDelegate {
             }
         }
         guard !powerActionInProgress, !processKiller.isRestoring else { return }
+        // 接电却在放电（CHANGE-104）：适配器在位但机器在用电池，按「未在供电」处理。
+        let notSupplying = chargerPowerHoldReason == .chargerNotSupplying
         switch chargerPowerDispatch(insufficient: isChargerPowerInsufficient,
                                     batteryPercent: batteryMonitor.batteryPercentage,
                                     onAC: true,
-                                    suspended: chargerSuspensionActive) {
+                                    suspended: chargerSuspensionActive,
+                                    notSupplying: notSupplying) {
         case .suspend:
-            suspendSelectedForInsufficientCharger(context: LogContext(name: "chargerWatch"))
+            suspendSelectedForChargerHold(reason: notSupplying ? .chargerNotSupplying : .insufficientCharger,
+                                          context: LogContext(name: "chargerWatch"))
         case .restore:
             restoreAfterChargerSuspension()
         case .none:
             break
+        }
+    }
+
+    /// Stops the selected apps on AC because the chargers cannot carry the load
+    /// (v0.2.8 CHANGE-103/104, 用户口径 2026-12-27): either the adapter is attached
+    /// but the Mac still draws from the battery (`.chargerNotSupplying`), or the
+    /// total power is below 推荐×50% while the battery is under 20%
+    /// (`.insufficientCharger`). Both take the same terminate path as a battery
+    /// transition — 只有文案与通知不同。
+    func suspendSelectedForChargerHold(reason: RestoreGateReason, context: LogContext) {
+        chargerSuspensionActive = true
+        processKiller.cancelRestore()
+        processKiller.restoreGateState = .delayedLowBattery
+        processKiller.restoreGateReason = reason
+        // Watch the chargers directly: removing one of several adapters does not
+        // flip the AC state, so no IOKit power event reports the change.
+        startChargerPowerRecoveryPoll()
+        let notSupplying = reason == .chargerNotSupplying
+        let cause = notSupplying
+            ? "充电器未在供电（插着却在用电池）"
+            : "充电器功率不足（总功率 < 本机推荐×50% 且电量 <20%）"
+        guard processKiller.pendingRestoreCount == 0 else {
+            context.log("\(cause)，选中程序已在挂起状态，不再重复终止")
+            powerActionInProgress = false
+            return
+        }
+        context.log("\(cause)，挂起选中程序")
+        guard autoKillEnabled else {
+            context.log("autoKill 未启用，跳过挂起")
+            powerActionInProgress = false
+            return
+        }
+        postSystemNotification(powerHintBody(notSupplying
+            ? loc("Charger not supplying power — check the cable", "充电器未在供电，请检查充电线")
+            : loc("Charger power insufficient — apps suspended", "充电器功率不足，已挂起选中程序")))
+        processKiller.killSelected(appLister.apps, context: context.child("killSelected")) { [weak self] in
+            self?.appLister.refreshAppList()
+            self?.refreshBadge()
+            self?.powerActionInProgress = false
         }
     }
 

@@ -1,7 +1,7 @@
 # BatKill — 项目知识库
 
 **更新日期:** 2026-12-26
-**版本:** v0.2.8（CHANGE-089~103：幽灵待恢复记录修复 + 幽灵勾选修剪 + 推荐充电器功率 + 门控暂停文案 + 充电器功率不足门控 + 功率不可用门控 + 门控阈值/读取超时定档 + 门控改用总功率 + 端口补位 + 弹窗渲染修复 + 多充电器总和口径 + 功率不足挂起与插拔订阅；v0.2.7 已发布 @ `9352ee7`）
+**版本:** v0.2.8（CHANGE-089~104：幽灵待恢复记录修复 + 幽灵勾选修剪 + 推荐充电器功率 + 门控暂停文案 + 充电器功率不足门控 + 功率不可用门控 + 门控阈值/读取超时定档 + 门控改用总功率 + 端口补位 + 弹窗渲染修复 + 多充电器总和口径 + 功率不足挂起与插拔订阅 + 未在供电挂起；v0.2.7 已发布 @ `9352ee7`）
 **技术栈:** Swift 5 / SwiftUI / AppKit / IOKit / Combine / AuthorizationServices
 **目标系统:** macOS 14.0+ (arm64 + x86_64)
 **Bundle ID:** com.batkill.app
@@ -31,7 +31,7 @@
 - **状态栏通知** — 电源切换时在菜单栏下方显示简短通知
 - **推荐充电器功率** — 接电时弹出窗口电源行在「实际输入 / 额定」**同一行右对齐**显示本机最低推荐功率（如 `推荐 ≥67W`）：按 `sysctl hw.model` 查内置机型表（14 英寸 Pro 67W、16 英寸 Pro 140W、Air 13 英寸 30W / 15 英寸 35W；2026 机型用 Apple 明文最小值 70W / 94W / 60W），未收录机型不显示（v0.2.8，`RecommendedCharger.swift`；窗口宽度保持 260pt，英文侧显示 `≥67W` + `help` 完整口径）
 - **门控暂停文案** — 自动恢复被拦住时，弹出窗口说明句按原因分档（8 档：电量不足 / 用户暂停 / 电源接触不良 / 功率不足 / 暂未读取 / 正在读取 / 未在供电 / 读取失败），两个等待态另加一行「待读取到…再判定」并用中性 `bolt.slash`，其余用橙色警告三角（v0.2.8，`gatePausedExplanation` / `gatePausedNextStep`；全表见 `versions/v0.2.8/product/gate-copy-matrix.md`）
-- **功率不可用门控 + 显示口径** — 接电恢复前按实测分三档，**判据是总功率**（多充电器为 `PowerDistribution.IPDInputPower` 汇总、单充电器即握手 `AdapterDetails.Watts`；CHANGE-102），实时 `SystemPowerIn` 只用于显示（它本身就是各输入之和）：总功率读不到 → `.chargerPowerUnread`「暂未读取到充电器充电功率」（+「待读取到功率后再进行判定」）；总功率 <5W **或总功率够但电池电流读不到**（且未放电）→ `.chargerPowerPending`「正在读取充电器功率」（+「待读取到电量变化信息后再进行判定」，均中性图标，等待观察拿到电流详情再判定）；电池在放电（`InstantAmperage < -50mA`，无论总功率多大）→ `.chargerNotSupplying`「充电器未在供电」（警告三角，不放行）。等待态**满 90 秒判定失败** `.chargerPowerReadFailed`「充电器功率读取失败」+ 角落通知「本次充电存在异常，请检查充电器与连接」，**不放行**，之后每 5s 复查读数、**恢复可用即自动重判**（回到等待态时重计 90s）；总功率 ≥5W 且**已读到电池电流**、未在放电，经 3s 复检才清门控；多充电器时弹窗额定列展示系统选举 `BestAdapterIndex` 指向的适配器握手（**不取最低**），判定日志补「N 个适配器」；**功率不足的文案不看电量、动作加电量**（CHANGE-103）：总功率 < 推荐×50% 即显示「充电器功率不足，n 个应用恢复暂缓」+「更换更大功率的充电器后将自动恢复」，电量 <20% 时另由 `chargerPowerDispatch` 判为挂起选中程序（与电池态同一条终止路径，已挂起不重复），电量 ≥20% 什么都不做；插拔多充电器中的一个不翻转 AC 状态，故 AC 期间每 5s 跑 `evaluateChargerPowerWatch` 订阅适配器变化（留存的弱充电器 → 挂起，总功率达标 → 3s 复检恢复）；功率显示低于 0.01W 一律显示 `-`（v0.2.8，CHANGE-094/095/102，`chargerHoldReason` / `batteryIsDraining` / `ChargerAdapterSelector`）
+- **功率不可用门控 + 显示口径** — 接电恢复前按实测分三档，**判据是总功率**（多充电器为 `PowerDistribution.IPDInputPower` 汇总、单充电器即握手 `AdapterDetails.Watts`；CHANGE-102），实时 `SystemPowerIn` 只用于显示（它本身就是各输入之和）：总功率读不到 → `.chargerPowerUnread`「暂未读取到充电器充电功率」（+「待读取到功率后再进行判定」）；总功率 <5W **或总功率够但电池电流读不到**（且未放电）→ `.chargerPowerPending`「正在读取充电器功率」（+「待读取到电量变化信息后再进行判定」，均中性图标，等待观察拿到电流详情再判定）；电池在放电（`InstantAmperage < -50mA`，无论总功率多大）→ `.chargerNotSupplying`「充电器未在供电」（警告三角，不放行，并**挂起选中程序** + 角落通知「充电器未在供电，请检查充电线」；AC 期间每 5s 值守复查，不只靠恢复请求，CHANGE-104）。等待态**满 90 秒判定失败** `.chargerPowerReadFailed`「充电器功率读取失败」+ 角落通知「本次充电存在异常，请检查充电器与连接」，**不放行**，之后每 5s 复查读数、**恢复可用即自动重判**（回到等待态时重计 90s）；总功率 ≥5W 且**已读到电池电流**、未在放电，经 3s 复检才清门控；多充电器时弹窗额定列展示系统选举 `BestAdapterIndex` 指向的适配器握手（**不取最低**），判定日志补「N 个适配器」；**功率不足的文案不看电量、动作加电量**（CHANGE-103）：总功率 < 推荐×50% 即显示「充电器功率不足，n 个应用恢复暂缓」+「更换更大功率的充电器后将自动恢复」，电量 <20% 时另由 `chargerPowerDispatch` 判为挂起选中程序（与电池态同一条终止路径，已挂起不重复），电量 ≥20% 什么都不做；插拔多充电器中的一个不翻转 AC 状态，故 AC 期间每 5s 跑 `evaluateChargerPowerWatch` 订阅适配器变化（留存的弱充电器 → 挂起，总功率达标 → 3s 复检恢复）；功率显示低于 0.01W 一律显示 `-`（v0.2.8，CHANGE-094/095/102，`chargerHoldReason` / `batteryIsDraining` / `ChargerAdapterSelector`）
 - **门控日志留档供电端口** — 门控两条判定日志追加「供电端口 USB-C@3（协商 65W）」：从 `AppleSmartBattery/PortControllerInfo`（只有 `PortControllerMaxPower > 0` 的口在供电）配合 USB-C / MagSafe 端口节点 `PortDescription` 解析，方便换充电器 / 换口测试时对上号；**握手读不到时以该口的协商功率补位参与判定**（`chargerPowerEvidence`，不覆盖握手、不新增文案；用户口径 ①~⑤ 结构不变）（v0.2.8，CHANGE-099/100，`ChargerPortReader`）
 - **充电器功率不足门控** — **文案不看电量、动作加电量**（v0.2.8，CHANGE-093/095/103）：总功率（多充电器为各输入之和）< 本机推荐最小功率 × 0.5 即显示「充电器功率不足，n 个应用恢复暂缓」+「更换更大功率的充电器后将自动恢复」；电量 **< 20%** 时另由 `chargerPowerDispatch` 判为**挂起选中程序**（与电池态同一条 `killSelected` 路径，`pendingRestoreCount > 0` 时不重复终止），电量 ≥20% 时什么都不做、弱充电器照常依次恢复；插拔多充电器中的一个不翻转 AC 状态，由 AC 期间每 5s 的 `evaluateChargerPowerWatch` 订阅（留存的弱充电器 → 挂起，总功率达标 → 3s 复检恢复）；未收录机型 / 读不到功率不判定（不误拦）
 - **幽灵记录自愈** — 待恢复列表中无法恢复的路径（非 `.app` 且不在应用列表）在恢复失败后自动清除并记 `清除不可恢复记录`，徽标可归零；`selectedAppPaths` 中磁盘上已不存在的路径在列表刷新时自动修剪（v0.2.8，BUG-010）
@@ -155,7 +155,7 @@ BatKill/
 - **测试框架** — 轻量级自定义框架（`Tests/Sources/Core/TestFramework.swift`），无需 XCTest
 - **测试范围** — 模型层（AppItem、FanPreset、HardwareModels、ThresholdStore、RefreshIntervalStore）、刷新间隔换算纯函数和基础工具（Extensions、Localization）
 - **运行命令** — `bash Tests/run_tests.sh`
-- **测试数量** — 948 个断言（v0.2.8 新增 `RecommendedChargerTests`、`ChargerPortReaderTests`、`ChargerAdapterSelectorTests`、`ChargerPowerDispatchTests`、`isRestorablePath` / `pruneMissingSelections` / 门控文案用例；v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
+- **测试数量** — 953 个断言（v0.2.8 新增 `RecommendedChargerTests`、`ChargerPortReaderTests`、`ChargerAdapterSelectorTests`、`ChargerPowerDispatchTests`、`isRestorablePath` / `pruneMissingSelections` / 门控文案用例；v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
 
 ## 反模式（禁止）
 
