@@ -162,6 +162,18 @@ func isChargerPowerWaitReason(_ reason: RestoreGateReason) -> Bool {
 ///   a usable handshake alone is not enough, the drain reading is the missing
 ///   detail (用户口径 2026-12-27「等待观察，获取到详情后再决定」)
 /// - handshake ≥ 5W and the battery is known not to be draining → nil (release)
+/// The gate's power evidence: the adapter handshake when it can be read, else
+/// the delivering port's negotiated power (v0.2.8 CHANGE-100).
+///
+/// Both describe the same fact — the power contract PD negotiated — but they
+/// come from different registry entries, and 真机 2026-12-27 出现「握手读不到但
+/// 端口已协商 65W」时旧口径只能判 `.chargerPowerUnread`。端口值只在握手缺失时
+/// **补位**，不覆盖握手（握手是适配器自报的额定，端口值是本机这一口谈下来的），
+/// 因此用户口径 ①~⑤ 的结构不变。
+func chargerPowerEvidence(handshakeWatts: Double?, portWatts: Double?) -> Double? {
+    handshakeWatts ?? portWatts
+}
+
 func chargerHoldReason(inputWatts: Double?, amperageMilliamps: Double?) -> RestoreGateReason? {
     if inputWatts == nil { return .chargerPowerUnread }
     if batteryIsDraining(amperageMilliamps: amperageMilliamps) { return .chargerNotSupplying }

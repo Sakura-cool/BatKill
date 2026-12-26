@@ -54,8 +54,28 @@ extension AppDelegate {
     /// not the live `SystemPowerIn`: 真机 2026-12-26 23:51~23:56 握手一直 65W，
     /// 实时输入却整段读 0.00W，用实时功率判会把恢复永久拦住（用户口径）。
     var chargerPowerHoldReason: RestoreGateReason? {
-        chargerHoldReason(inputWatts: powerLoadReader.chargerWatts(),
+        chargerHoldReason(inputWatts: chargerPowerEvidenceSummary().watts,
                           amperageMilliamps: powerLoadReader.batteryAmperageMilliamps())
+    }
+
+    /// Power evidence for the gate plus its log label (CHANGE-100): the adapter
+    /// handshake when readable, else the delivering port's negotiated power.
+    /// `watts` is what the gate judges; `text` says where the number came
+    /// from so a log reader can tell 握手功率 from 端口协商功率.
+    func chargerPowerEvidenceSummary() -> (text: String, watts: Double?) {
+        let handshake = powerLoadReader.chargerWatts()
+        let portWatts = chargerPortWatts()
+        guard let watts = chargerPowerEvidence(handshakeWatts: handshake, portWatts: portWatts) else {
+            return ("功率未读到", nil)
+        }
+        let source = handshake != nil ? "握手功率" : "端口协商功率"
+        return (source + String(format: " %.0fW", watts), watts)
+    }
+
+    /// Negotiated power of the delivering port (second evidence source,
+    /// CHANGE-100); nil when no port reports one.
+    func chargerPortWatts() -> Double? {
+        ChargerPortReader().activePort()?.maxPowerWatts
     }
 
     /// True when the delivered power is not usable yet (AC-808): no reading at
@@ -217,7 +237,7 @@ extension AppDelegate {
         processKiller.restoreGateState = .delayedLowBattery
         guard let reason = chargerPowerHoldReason else { return }
         processKiller.restoreGateReason = reason
-        let handshake = powerLoadReader.chargerWatts().map { String(format: "%.0fW", $0) } ?? "未读到"
+        let handshake = chargerPowerEvidenceSummary().text
         let reading = powerLoadReader.currentPowerWatts().map { String(format: "%.2fW", $0) } ?? "未读到"
         let amperage = powerLoadReader.batteryAmperageMilliamps()
             .map { String(format: "%.0fmA", $0) } ?? "未读到"
@@ -225,7 +245,7 @@ extension AppDelegate {
         case .chargerNotSupplying:
             chargerPowerWaitTimer?.invalidate()
             chargerPowerWaitTimer = nil
-            context.log("握手功率 \(handshake)、实际输入 \(reading)、电池电流 \(amperage)（放电中）\(chargerPortLogText())，充电器未在供电，恢复暂缓")
+            context.log("\(handshake)、实际输入 \(reading)、电池电流 \(amperage)（放电中）\(chargerPortLogText())，充电器未在供电，恢复暂缓")
             postSystemNotification(powerHintBody(loc("Charger not supplying power — check the cable",
                                                      "充电器未在供电，请检查充电线是否插稳")))
         case .chargerPowerUnread:
@@ -233,7 +253,7 @@ extension AppDelegate {
             postSystemNotification(powerHintBody(loc("Charger power not read yet — restore on hold",
                                                      "暂未读取到充电器充电功率，恢复暂缓")))
         default:
-            context.log("握手功率 \(handshake)（<5W）、实际输入 \(reading)、电池电流 \(amperage)，功率未确认，恢复暂缓，待读到电量变化信息再判定")
+            context.log("\(handshake)（<5W）、实际输入 \(reading)、电池电流 \(amperage)，功率未确认，恢复暂缓，待读到电量变化信息再判定")
             postSystemNotification(powerHintBody(loc("Reading charger power — restore on hold",
                                                      "正在读取充电器功率，恢复暂缓")))
         }
@@ -408,10 +428,10 @@ extension AppDelegate {
             self.clearChargerGateTimers()
             self.processKiller.restoreGateState = .idle
             // 判定详情留档（用户要看「拿到了什么详情」）：握手 / 实时 / 电流。
-            let handshake = self.powerLoadReader.chargerWatts().map { String(format: "%.0fW", $0) } ?? "未读到"
+            let handshake = self.chargerPowerEvidenceSummary().text
             let live = self.powerLoadReader.currentPowerWatts().map { String(format: "%.2fW", $0) } ?? "未读到"
             let amps = self.powerLoadReader.batteryAmperageMilliamps().map { String(format: "%.0fmA", $0) } ?? "未读到"
-            logger("充电器判定通过：握手 \(handshake)、实际输入 \(live)、电池电流 \(amps)\(self.chargerPortLogText())，开始恢复")
+            logger("充电器判定通过：\(handshake)、实际输入 \(live)、电池电流 \(amps)\(self.chargerPortLogText())，开始恢复")
             self.postSystemNotification(self.powerHintBody(
                 loc("Charger power sufficient, restore started", "充电功率充足，开始恢复")))
             self.queuePowerAction(isOnBattery: false)
