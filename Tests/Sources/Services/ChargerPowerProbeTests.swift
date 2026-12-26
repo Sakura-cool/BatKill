@@ -66,6 +66,7 @@ final class ChargerPowerProbeTests: TestCase {
         testBatteryNeverSamples()
         testRepeatedStartKeepsOnlyLatestCycle()
         testZeroReadingShowsPlaceholder()
+        testSubCentReadingShowsPlaceholder()
         testRatedWattageMissingDegrades()
     }
 
@@ -218,6 +219,28 @@ final class ChargerPowerProbeTests: TestCase {
             spy.fire(1)
             XCTAssertEqualWithAccuracy(probe.reading?.inputWatts ?? -1, 99, accuracy: 0.0001,
                                        "最新周期的 tick 应生效")
+        }
+    }
+
+    /// CHANGE-094: a few milliwatts render as "0.00W", which reads as "no
+    /// power"; the probe must show the placeholder instead.
+    private func testSubCentReadingShowsPlaceholder() {
+        runTest("ChargerPowerProbe：读到 0.004W → 显示 - 占位（CHANGE-094）") {
+            let reader = StubPowerReader(input: 0.004, rated: 65)
+            let (probe, spy) = makeProbe(reader)
+            probe.start()
+
+            XCTAssertNil(probe.reading?.inputWatts, "低于 0.01W 精度按未就绪处理")
+            if let reading = probe.reading {
+                XCTAssertEqual(ChargerPowerFormat.text(for: reading), "- / 65W")
+            }
+
+            reader.input = 13.755
+            spy.fire(0)
+            if let reading = probe.reading {
+                XCTAssertEqual(ChargerPowerFormat.text(for: reading), "13.76W / 65W")
+            }
+            probe.stop()
         }
     }
 

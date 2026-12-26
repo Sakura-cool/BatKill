@@ -54,8 +54,9 @@ enum RestoreGateReason: Equatable {
     /// battery — so the banner must not say "电量不足" (S5 文案误用修复).
     case contactIssue
     /// The connected charger cannot cover this Mac's recommended minimum, or
-    /// the restore itself drained the battery while on AC (AC-807, v0.2.8):
-    /// auto-restore is held until the charger is swapped / the drain stops.
+    /// the restore itself drained the battery while on AC (AC-807, v0.2.8), or
+    /// the charger is not delivering power yet (AC-808): auto-restore is held
+    /// until the charger is swapped / the drain stops / power shows up.
     case insufficientCharger
 }
 
@@ -213,6 +214,16 @@ func chargerIsInsufficient(ratedWatts: Double?, recommendedWatts: Double?,
     guard let rated = ratedWatts, let recommended = recommendedWatts,
           rated > 0, recommended > 0 else { return false }
     return rated < recommended * tolerance
+}
+
+/// Whether the charger is not delivering power yet (AC-808). The battery
+/// telemetry field SystemPowerIn clears on every plug-in and only warms up
+/// ~30s later, so a ~0 reading right after plugging in means "telemetry not
+/// ready / no power flowing", not "insufficient charger". An unreadable value
+/// never holds the restore (we cannot tell, so we do not block).
+func chargerIsNotDelivering(inputWatts: Double?, threshold: Double = 0.1) -> Bool {
+    guard let input = inputWatts else { return false }
+    return input < threshold
 }
 
 /// The charger's output is insufficient when the battery is below 80% yet still

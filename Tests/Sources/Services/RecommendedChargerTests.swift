@@ -96,6 +96,15 @@ final class RecommendedChargerTests: TestCase {
             XCTAssertFalse(chargerIsInsufficient(ratedWatts: 61, recommendedWatts: 67))
         }
 
+        runTest("功率门控：实际输入 ≈0（插电后 telemetry 未就绪）判为未供电") {
+            XCTAssertTrue(chargerIsNotDelivering(inputWatts: 0))
+            XCTAssertTrue(chargerIsNotDelivering(inputWatts: 0.004), "0.004W 会显示成 0.00W")
+            XCTAssertTrue(chargerIsNotDelivering(inputWatts: 0.05))
+            XCTAssertFalse(chargerIsNotDelivering(inputWatts: 0.1))
+            XCTAssertFalse(chargerIsNotDelivering(inputWatts: 13.755))
+            XCTAssertFalse(chargerIsNotDelivering(inputWatts: nil), "读不到输入功率不拦（不误拦）")
+        }
+
         runTest("功率门控：读不到额定 / 机型未收录 / 非法值 → 不判定（不误拦）") {
             XCTAssertFalse(chargerIsInsufficient(ratedWatts: nil, recommendedWatts: 67))
             XCTAssertFalse(chargerIsInsufficient(ratedWatts: 30, recommendedWatts: nil))

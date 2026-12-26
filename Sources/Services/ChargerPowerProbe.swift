@@ -44,6 +44,11 @@ enum ChargerPowerFormat {
     /// Placeholder for a value that has not been sampled / identified yet.
     static let placeholder = "-"
 
+    /// Anything below 0.01W would render as "0.00W", which reads as "no power";
+    /// such a reading means "not ready yet", so it becomes the placeholder
+    /// (CHANGE-094).
+    static let minimumVisibleWatts = 0.01
+
     /// Delivered (real-time) input power with **0.01 W precision**: always two
     /// decimals, e.g. "26.94W", "30.00W" (CHANGE-088). nil or a non-positive
     /// value becomes the "-" placeholder: a 0 W reading means "not available
@@ -171,11 +176,13 @@ final class ChargerPowerProbe: ObservableObject {
         }
     }
 
-    /// Normalises IOKit values: nil / non-positive means "not available yet".
-    /// `SystemPowerIn` reads 0 for a moment after each plug-in and
-    /// `AdapterDetails` can lag behind the plug event (CHANGE-086).
+    /// Normalises IOKit values: nil / below the 0.01W display precision means
+    /// "not available yet". `SystemPowerIn` reads 0 — sometimes a few
+    /// milliwatts — for up to ~30s after each plug-in and `AdapterDetails` can
+    /// lag behind the plug event (CHANGE-086, CHANGE-094), so anything that
+    /// would render as "0.00W" must show the "-" placeholder instead.
     private func usable(_ value: Double?) -> Double? {
-        guard let value, value > 0 else { return nil }
+        guard let value, value >= ChargerPowerFormat.minimumVisibleWatts else { return nil }
         return value
     }
 
