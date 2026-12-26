@@ -14,10 +14,12 @@
 import Foundation
 
 extension AppDelegate {
-    /// How many 30s gate polls may wait for real charger input power before the
-    /// hold is released anyway (AC-808): ~90s covers the ~30s telemetry
-    /// warm-up after plugging in, yet still frees a dock that never reports.
-    static let chargerZeroWattPollLimit = 3
+    /// How long the charger gate may wait for real input power before the hold
+    /// is released anyway (AC-808): 90s covers the ~30s telemetry warm-up after
+    /// plugging in, yet still frees a dock that never reports input power.
+    /// Time based, not poll-count based: a flapping power source can fire
+    /// several battery callbacks within a second.
+    static let chargerZeroWattWaitLimit: TimeInterval = 90
 
     /// True when the connected adapter cannot even cover this Mac's
     /// recommended minimum wattage (AC-807 static check). Reads the adapter's
@@ -52,13 +54,13 @@ extension AppDelegate {
     }
 
     /// Holds auto-restore while the charger reports ~0W input (AC-808) instead
-    /// of restoring blind. Bounded: the gate poll gives up after
-    /// `chargerZeroWattPollLimit` consecutive zero-power polls, so a dock that
-    /// never reports input power cannot block restores forever.
+    /// of restoring blind. Bounded: the hold gives up after
+    /// `chargerZeroWattWaitLimit`, so a dock that never reports input power
+    /// cannot block restores forever.
     func holdAutoRestoreForChargerNotDelivering(context: LogContext) {
         processKiller.restoreGateState = .delayedLowBattery
         processKiller.restoreGateReason = .insufficientCharger
-        chargerZeroWattPolls = 0
+        chargerZeroWattSince = Date()
         context.log("实际输入 ≈0W（充电器未就绪或未供电），暂缓恢复，等待读到真实功率")
         postSystemNotification(powerHintBody(loc("Charger not delivering power yet — restore delayed",
                                                  "充电器尚未供电，恢复暂缓")))
@@ -66,17 +68,24 @@ extension AppDelegate {
         syncLowBatteryGateTimer()
     }
 
-    /// Counts the gate polls spent waiting for real charger input power
-    /// (AC-808) and resets the counter whenever the gate is held for another
-    /// reason or the charger reports power again.
-    func noteChargerZeroWattPollIfNeeded() {
+    /// Tracks how long the gate has been waiting for real charger input power
+    /// (AC-808); the timestamp is dropped as soon as the gate is held for
+    /// another reason or the charger reports power again.
+    func updateChargerZeroWattWait() {
         guard processKiller.restoreGateState == .delayedLowBattery,
               processKiller.restoreGateReason == .insufficientCharger,
               isChargerNotDeliveringPower else {
-            chargerZeroWattPolls = 0
+            chargerZeroWattSince = nil
             return
         }
-        chargerZeroWattPolls += 1
+        if chargerZeroWattSince == nil { chargerZeroWattSince = Date() }
+    }
+
+    /// True when the ~0W wait has lasted long enough to stop trusting the
+    /// reading (a dock that never reports input power must not block forever).
+    var chargerZeroWattWaitExpired: Bool {
+        guard let since = chargerZeroWattSince else { return false }
+        return Date().timeIntervalSince(since) >= AppDelegate.chargerZeroWattWaitLimit
     }
 
     /// True once the charger gate may clear: still on AC, nothing restoring,
@@ -90,7 +99,6 @@ extension AppDelegate {
             && processKiller.restoreGateReason == .insufficientCharger
             && !declining
             && !isChargerPowerInsufficient
-            && (!isChargerNotDeliveringPower
-                || chargerZeroWattPolls >= AppDelegate.chargerZeroWattPollLimit)
+            && (!isChargerNotDeliveringPower || chargerZeroWattWaitExpired)
     }
 }

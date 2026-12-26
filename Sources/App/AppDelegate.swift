@@ -132,8 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     /// AppleSmartBattery service on every battery tick.
     let powerLoadReader = PowerLoadReader()
 
-    /// Gate polls spent waiting for real charger input power (AC-808).
-    var chargerZeroWattPolls = 0
+    /// When the charger gate started waiting for real input power (AC-808).
+    var chargerZeroWattSince: Date?
 
     /// Whether a rapid battery decline (AC-616) was already notified, so the
     /// warning is not repeated on every subsequent snapshot.
@@ -899,7 +899,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         // AC-807/808: the charger gate clears once the adapter covers the
         // minimum again, reports real input power, and the battery stopped
         // draining.
-        noteChargerZeroWattPollIfNeeded()
+        updateChargerZeroWattWait()
         if shouldClearChargerPowerGate(declining: deltaStatus.declining) {
             processKiller.restoreGateState = .idle
             postSystemNotification(powerHintBody(loc("Charger power sufficient, restore started", "充电功率充足，开始恢复")))
