@@ -561,6 +561,8 @@ struct SettingsView: View {
             return lm.translate("Battery low, auto-restore resumes at ≥20%", "电量不足，≥20% 后自动恢复")
         case .contactIssue:
             return lm.translate("Power contact unstable, auto-restore paused", "电源接触不良，自动恢复已暂停")
+        case .insufficientCharger:
+            return lm.translate("Charger power insufficient, auto-restore paused", "充电器功率不足，自动恢复已暂停")
         }
     }
 

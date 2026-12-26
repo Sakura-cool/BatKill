@@ -2,9 +2,9 @@
 //  BatKill Tests
 //
 //  Tests for the per-model recommended charger wattage lookup (v0.2.8
-//  CHANGE-091, AC-805) and the gated-restore explanation copy (CHANGE-092,
-//  AC-806). Both are pure functions so no IOKit / localization manager is
-//  involved.
+//  CHANGE-091, AC-805), the gated-restore explanation copy (CHANGE-092,
+//  AC-806) and the charger-insufficient gate (CHANGE-093, AC-807). All are
+//  pure functions so no IOKit / localization manager is involved.
 
 import Foundation
 
@@ -17,6 +17,7 @@ final class RecommendedChargerTests: TestCase {
     func run() {
         testModelTable()
         testLabel()
+        testChargerGate()
         testGateCopy()
     }
 
@@ -77,6 +78,32 @@ final class RecommendedChargerTests: TestCase {
         }
     }
 
+    // MARK: - Charger-insufficient gate (AC-807)
+
+    func testChargerGate() {
+        runTest("功率门控：65W 接 67W 推荐 → 不算不足（容差吸收 67W 适配器上报 65W）") {
+            XCTAssertFalse(chargerIsInsufficient(ratedWatts: 65, recommendedWatts: 67))
+            XCTAssertFalse(chargerIsInsufficient(ratedWatts: 100, recommendedWatts: 67))
+        }
+
+        runTest("功率门控：30W 接 67W / 96W 接 140W → 判为不足") {
+            XCTAssertTrue(chargerIsInsufficient(ratedWatts: 30, recommendedWatts: 67))
+            XCTAssertTrue(chargerIsInsufficient(ratedWatts: 96, recommendedWatts: 140))
+        }
+
+        runTest("功率门控：容差边界 67×0.9=60.3W（60W 不足 / 61W 充足）") {
+            XCTAssertTrue(chargerIsInsufficient(ratedWatts: 60, recommendedWatts: 67))
+            XCTAssertFalse(chargerIsInsufficient(ratedWatts: 61, recommendedWatts: 67))
+        }
+
+        runTest("功率门控：读不到额定 / 机型未收录 / 非法值 → 不判定（不误拦）") {
+            XCTAssertFalse(chargerIsInsufficient(ratedWatts: nil, recommendedWatts: 67))
+            XCTAssertFalse(chargerIsInsufficient(ratedWatts: 30, recommendedWatts: nil))
+            XCTAssertFalse(chargerIsInsufficient(ratedWatts: 0, recommendedWatts: 67))
+            XCTAssertFalse(chargerIsInsufficient(ratedWatts: -5, recommendedWatts: 67))
+        }
+    }
+
     // MARK: - Gated restore copy (AC-806)
 
     func testGateCopy() {
@@ -94,10 +121,12 @@ final class RecommendedChargerTests: TestCase {
                            "因自动恢复已暂停，1 个应用暂停恢复")
             XCTAssertEqual(gatePausedExplanation(reason: .contactIssue, count: 2, translate: zhCopy),
                            "因电源接触不良，2 个应用暂停恢复")
+            XCTAssertEqual(gatePausedExplanation(reason: .insufficientCharger, count: 2, translate: zhCopy),
+                           "因充电器功率不足，2 个应用暂停恢复")
         }
 
         runTest("门控文案：不再出现「将在接电时恢复」的承诺句") {
-            for reason in [RestoreGateReason.lowBattery, .paused, .contactIssue] {
+            for reason in [RestoreGateReason.lowBattery, .paused, .contactIssue, .insufficientCharger] {
                 let text = gatePausedExplanation(reason: reason, count: 5, translate: zhCopy)
                 XCTAssertFalse(text.contains("将在接电时恢复"),
                                "受约束时不得承诺自动恢复")

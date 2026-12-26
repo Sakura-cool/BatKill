@@ -127,13 +127,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     /// Sliding (timestamp, percentage) snapshots for AC-615~617 decline checks.
     private var batterySnapshots: [(time: Date, pct: Double)] = []
 
+    /// Charger rated wattage for the AC-807 charger gate. Cached IOKit
+    /// reader, so the gate can read the adapter without re-opening the
+    /// AppleSmartBattery service on every battery tick.
+    let powerLoadReader = PowerLoadReader()
+
     /// Whether a rapid battery decline (AC-616) was already notified, so the
     /// warning is not repeated on every subsequent snapshot.
     private var rapidDeclineNotified = false
 
     /// Whether the AC-619 charger-power warning fired this episode; re-arms
     /// when the condition clears (>=80%, on battery, or no longer declining).
-    private var chargerPowerNotified = false
+    var chargerPowerNotified = false
 
     /// Low-frequency battery re-evaluation timer (B1). `BatteryMonitor` publishes
     /// `batteryPercentage` only on IOKit events; during steady charging below 20%
@@ -158,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
 
     /// True while a kill or restore operation is in flight. Prevents
     /// overlapping operations from racing.
-    private var powerActionInProgress = false
+    var powerActionInProgress = false
 
     /// Timer for the post-action cooldown period. During this window,
     /// `processNextPowerAction()` is blocked even if a new action is pending.
@@ -778,6 +783,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
                 // No cooldown: the >=20% battery subscription resumes restore.
                 powerActionInProgress = false
                 syncLowBatteryGateTimer()
+            } else if isChargerPowerInsufficient {
+                // AC-807: the adapter cannot cover the recommended minimum.
+                holdAutoRestoreForChargerPower(context: actionCtx)
             } else {
                 processKiller.restoreGateState = .idle
                 processKiller.restoreSequential(using: appLister.apps, manual: false, context: actionCtx) { [weak self] in
@@ -841,9 +849,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             // An idle AC decline (weak charger, no restore) is the charger-
             // insufficient case (AC-619) and must NOT pause the gate (S5).
             if restoreContext && processKiller.restoreGateState != .delayedLowBattery {
+                // AC-807: a restore that drains the battery on AC means the
+                // charger cannot cover the added load — the same actionable
+                // root cause as the static check, so name it that way.
                 processKiller.restoreGateState = .delayedLowBattery
-                processKiller.restoreGateReason = .paused
-                postSystemNotification(loc("Insufficient power", "电源不足"))
+                processKiller.restoreGateReason = .insufficientCharger
+                chargerPowerNotified = true
+                postSystemNotification(powerHintBody(loc("Charger power insufficient — use a higher power charger",
+                                                         "充电器功率不足，请更换更大功率的充电器进行充电")))
             }
             if deltaStatus.rapidDecline && !rapidDeclineNotified {
                 rapidDeclineNotified = true
@@ -876,14 +889,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             postSystemNotification(powerHintBody(loc("Battery sufficient, restore started", "电量充足，开始恢复")))
             queuePowerAction(isOnBattery: false)
         }
+
+        // AC-807: the charger-insufficient gate clears once the adapter covers
+        // the minimum again AND the battery stopped draining.
+        if shouldClearChargerPowerGate(declining: deltaStatus.declining) {
+            processKiller.restoreGateState = .idle
+            postSystemNotification(powerHintBody(loc("Charger power sufficient, restore started", "充电功率充足，开始恢复")))
+            queuePowerAction(isOnBattery: false)
+        }
         syncLowBatteryGateTimer()
     }
 
     /// Starts/stops the low-battery gate polling timer (B1): active only while
     /// the gate is held on AC, invalidated on clear/unplug/manual override.
-    private func syncLowBatteryGateTimer() {
+    func syncLowBatteryGateTimer() {
+        // Both the low-battery gate and the charger-insufficient gate recover
+        // on their own once the condition clears, so both need the poll.
+        let chargerGate = processKiller.restoreGateReason == .lowBattery
+            || processKiller.restoreGateReason == .insufficientCharger
         let shouldPoll = processKiller.restoreGateState == .delayedLowBattery
-            && processKiller.restoreGateReason == .lowBattery
+            && chargerGate
             && !batteryMonitor.isOnBattery
             && !processKiller.manualRestoreOverride
         if shouldPoll {
@@ -931,7 +956,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     }
 
     /// Posts a system notification (gate / contact-issue transitions, AC-609~611).
-    private func postSystemNotification(_ body: String) {
+    func postSystemNotification(_ body: String) {
         let center = UNUserNotificationCenter.current()
         let content = UNMutableNotificationContent()
         content.title = "BatKill"

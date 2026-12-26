@@ -53,6 +53,10 @@ enum RestoreGateReason: Equatable {
     /// user chose to pause after a loose-power warning, NOT because of low
     /// battery — so the banner must not say "电量不足" (S5 文案误用修复).
     case contactIssue
+    /// The connected charger cannot cover this Mac's recommended minimum, or
+    /// the restore itself drained the battery while on AC (AC-807, v0.2.8):
+    /// auto-restore is held until the charger is swapped / the drain stops.
+    case insufficientCharger
 }
 
 // MARK: - Gated Restore Copy (v0.2.8, AC-806)
@@ -76,6 +80,9 @@ func gatePausedExplanation(reason: RestoreGateReason,
     case .contactIssue:
         return translate("\(count) app(s) paused: unstable power contact",
                          "因电源接触不良，\(count) 个应用暂停恢复")
+    case .insufficientCharger:
+        return translate("\(count) app(s) paused: charger power insufficient",
+                         "因充电器功率不足，\(count) 个应用暂停恢复")
     }
 }
 
@@ -194,6 +201,18 @@ func isPowerContactIssue(flipTimes: [Date], now: Date = Date(),
 /// bypasses this entirely (AC-608/AC-618).
 func shouldDelayAutoRestore(batteryPercentage: Double) -> Bool {
     batteryPercentage < 20
+}
+
+/// Whether the connected charger cannot even cover this Mac's recommended
+/// minimum wattage (AC-807). A 10% tolerance absorbs the common
+/// "67W adapter reported as 65W" nominal gap, while a 30W adapter on a 67W
+/// model still counts as insufficient. Unknown inputs never gate, so an
+/// unreadable adapter or an unknown model can never hold the restore.
+func chargerIsInsufficient(ratedWatts: Double?, recommendedWatts: Double?,
+                           tolerance: Double = 0.9) -> Bool {
+    guard let rated = ratedWatts, let recommended = recommendedWatts,
+          rated > 0, recommended > 0 else { return false }
+    return rated < recommended * tolerance
 }
 
 /// The charger's output is insufficient when the battery is below 80% yet still

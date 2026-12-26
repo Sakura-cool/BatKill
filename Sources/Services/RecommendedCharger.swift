@@ -96,6 +96,12 @@ enum RecommendedCharger {
         currentModel.flatMap(label(forModel:))
     }
 
+    /// This Mac's minimum recommended wattage (AC-807 charger gate), nil when
+    /// the model is not in the table.
+    static var currentMinimumWatts: Double? {
+        currentModel.flatMap(minimumWatts(forModel:))
+    }
+
     /// Reads `hw.model` (e.g. "MacBookPro18,3"); nil if sysctl fails.
     private static func readCurrentModel() -> String? {
         var size = 0
