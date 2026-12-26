@@ -149,12 +149,17 @@ extension AppDelegate {
         let timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
             guard let self else { return }
             self.chargerPowerConfirmTimer = nil
+            let draining = batteryIsDraining(
+                amperageMilliamps: self.powerLoadReader.batteryAmperageMilliamps())
+            // 90s 上限只对「正在读取且未放电」生效：不上报功率的扩展坞不能永久
+            // 拦住恢复；「未在供电」（在放电）没有上限，由用户处理。
+            let waitExpired = self.chargerPowerPendingWaitExpired && !draining
             guard !self.batteryMonitor.isOnBattery,
                   !self.processKiller.isRestoring,
                   self.processKiller.restoreGateState == .delayedLowBattery,
-                  !self.isChargerPowerUnconfirmed,
                   !self.isChargerPowerInsufficient,
-                  !batteryIsDraining(amperageMilliamps: self.powerLoadReader.batteryAmperageMilliamps()) else {
+                  !draining,
+                  !self.isChargerPowerUnconfirmed || waitExpired else {
                 logger("充电器功率复检未通过（读数回落或仍在放电），继续暂缓恢复")
                 return
             }
