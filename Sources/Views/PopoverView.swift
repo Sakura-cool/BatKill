@@ -75,6 +75,8 @@ struct PopoverView: View {
                         .font(.caption2)
                         .foregroundColor(.secondary)
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .layoutPriority(1)
                         .accessibilityLabel(lm.translate(
                             "Charger power \(chargerPowerText)",
                             "充电功率 \(chargerPowerText)"
@@ -84,18 +86,37 @@ struct PopoverView: View {
                             "充电功率（实际输入 / 充电器额定）"
                         ))
                 }
-                Spacer()
+                Spacer(minLength: 4)
+                // ── Recommended charger wattage (AC only) ──
+                // Same row as the delivered/rated pair, right-aligned next to
+                // the badge (v0.2.8 CHANGE-091, AC-805). Hidden when the model
+                // is not in the table, so unknown Macs show nothing.
+                if let recommendedChargerText {
+                    Text(recommendedChargerText)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .accessibilityLabel(recommendedChargerText)
+                        .help(lm.translate(
+                            "Lowest charger wattage that keeps this Mac running without draining the battery",
+                            "最低推荐充电功率：本机正常使用且电池不处于放电状态所需的最低功率"
+                        ))
+                }
                 badgeView
             }
 
             Divider()
 
             // ── Badge Explanation ──
-            // Contextual text explaining what the badge number means
+            // Contextual text explaining what the badge number means. When the
+            // automatic restore is gated the icon turns into an orange warning
+            // and the copy names the reason (v0.2.8 AC-806).
             VStack(spacing: 4) {
                 HStack {
-                    Image(systemName: batteryMonitor.isOnBattery ? "arrow.triangle.2.circlepath" : "bolt.slash")
-                        .foregroundColor(.secondary)
+                    Image(systemName: explanationIcon)
+                        .foregroundColor(isRestoreGated ? .orange : .secondary)
                         .font(.caption)
                     Text(explanationText)
                         .font(.caption)
@@ -193,7 +214,7 @@ struct PopoverView: View {
             }
         }
         .padding()
-        .frame(width: 260)
+        .frame(width: 320)
         .onAppear { startChargerPowerIfNeeded() }
         .onDisappear { chargerPower.stop() }
         // Switching power source while the popover is open: stop on battery,
@@ -302,7 +323,13 @@ struct PopoverView: View {
     /// The badge always shows `pendingRestoreCount` (待恢复数, per the badge
     /// semantic fix), so both branches describe the pending-restore set — on
     /// battery those apps are stopped awaiting AC, on AC they will restore.
+    /// While the gate holds the automatic restore, the copy names the reason
+    /// instead of promising a restore that will not happen (v0.2.8 AC-806).
     private var explanationText: String {
+        if isRestoreGated {
+            return gatePausedExplanation(reason: processKiller.restoreGateReason,
+                                         count: badgeCount) { lm.translate($0, $1) }
+        }
         if batteryMonitor.isOnBattery {
             return lm.translate(
                 "\(badgeCount) app(s) waiting to restore on AC",
@@ -316,6 +343,28 @@ struct PopoverView: View {
         }
     }
 
+    /// True while the automatic restore is held by the low-battery / paused
+    /// gate; manual restore entries stay enabled (AC-601/AC-608).
+    private var isRestoreGated: Bool {
+        if case .delayedLowBattery = processKiller.restoreGateState { return true }
+        return false
+    }
+
+    /// Leading icon for the explanation line: a warning triangle while gated,
+    /// otherwise the original battery / AC restore glyph.
+    private var explanationIcon: String {
+        if isRestoreGated { return "exclamationmark.triangle.fill" }
+        return batteryMonitor.isOnBattery ? "arrow.triangle.2.circlepath" : "bolt.slash"
+    }
+
+    /// Right-aligned "推荐 ≥67W" line (v0.2.8 AC-805): this Mac's lowest
+    /// recommended charger wattage. AC only -- the value is meaningful next to
+    /// the charger in use -- and hidden when the model is not in the table.
+    private var recommendedChargerText: String? {
+        guard !batteryMonitor.isOnBattery, let label = RecommendedCharger.currentLabel else { return nil }
+        return lm.translate("Recommended \(label)", "推荐 \(label)")
+    }
+
     /// Summary line showing total app count and how many are running.
     private var statusInfo: String {
         let total = appLister.apps.count
@@ -325,7 +374,7 @@ struct PopoverView: View {
 
     // MARK: - Restore Progress (compact popover variant)
 
-    /// Compact linear restore progress bar tailored to the 260pt popover: a
+    /// Compact linear restore progress bar tailored to the 320pt popover: a
     /// slim ProgressView plus a single-line caption. Reads ProcessKiller's
     /// published progress directly (the same source as the shared
     /// RestoreProgressRow in SettingsView) but keeps the caption to one line
@@ -352,7 +401,7 @@ struct PopoverView: View {
     /// Single-line progress caption reusing the shared translation keys
     /// ("Restored %d / %d", "Restoring %@…", "Next: %@") so wording matches
     /// SettingsView / PendingRestoreSheet. The wait-interval segment is
-    /// intentionally omitted to keep the line within 260pt.
+    /// intentionally omitted to keep the line within 320pt.
     private var restoreProgressCaption: String {
         let restored = lm.translate(
             "Restored %d / %d",
