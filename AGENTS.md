@@ -1,7 +1,7 @@
 # BatKill — 项目知识库
 
-**更新日期:** 2026-12-24
-**版本:** v0.2.7（CHANGE-085：状态栏弹出窗口充电器功率显示；v0.2.6 已发布 @ `d6aa687`）
+**更新日期:** 2026-12-26
+**版本:** v0.2.8（CHANGE-089~092：幽灵待恢复记录修复 + 幽灵勾选修剪 + 推荐充电器功率 + 门控暂停文案；v0.2.7 已发布 @ `9352ee7`）
 **技术栈:** Swift 5 / SwiftUI / AppKit / IOKit / Combine / AuthorizationServices
 **目标系统:** macOS 14.0+ (arm64 + x86_64)
 **Bundle ID:** com.batkill.app
@@ -29,6 +29,9 @@
 - **温度角标** — 设置图标上叠加实时 CPU 温度值
 - **已选/待恢复列表** — 独立弹窗管理已选程序和待恢复程序
 - **状态栏通知** — 电源切换时在菜单栏下方显示简短通知
+- **推荐充电器功率** — 接电时弹出窗口电源行在「实际输入 / 额定」**同一行右对齐**显示本机最低推荐功率（如 `推荐 ≥67W`）：按 `sysctl hw.model` 查内置机型表（14 英寸 Pro 67W、16 英寸 Pro 140W、Air 13 英寸 30W / 15 英寸 35W；2026 机型用 Apple 明文最小值 70W / 94W / 60W），未收录机型不显示（v0.2.8，`RecommendedCharger.swift`；弹出窗口宽度 260pt → 320pt）
+- **门控暂停文案** — 自动恢复被拦住时，弹出窗口说明句改为「因电量低于 20% / 因自动恢复已暂停 / 因电源接触不良，n 个应用暂停恢复」并配橙色警告图标（v0.2.8，`gatePausedExplanation`）
+- **幽灵记录自愈** — 待恢复列表中无法恢复的路径（非 `.app` 且不在应用列表）在恢复失败后自动清除并记 `清除不可恢复记录`，徽标可归零；`selectedAppPaths` 中磁盘上已不存在的路径在列表刷新时自动修剪（v0.2.8，BUG-010）
 - **充电器功率显示** — 接电时状态栏弹出窗口在交流电图标后显示「充电器实际输入 / 额定」功率（如 `26.69W / 65W`，**实际输入 0.01W 精度**）：**仅在弹出窗口打开期间采样、每 1s 刷新一次**，关闭面板或电池供电时完全不采样；**未就绪的一侧显示 `-` 占位（不显示 `0W`）**（v0.2.7，`ChargerPowerProbe` 复用 `PowerLoadReader`；`MenuBarManager.onPopoverClose` 兜底停止循环）
 - **自动更新** — 从 GitHub Release 检测并下载更新
 
@@ -53,6 +56,8 @@ BatKill/
 │   ├── Services/                   # 业务逻辑层
 │   │   ├── BatteryMonitor.swift       # IOKit 电源状态监听
 │   │   ├── ProcessKiller.swift        # 终止/恢复应用、启动代理、后台服务
+│   │   ├── ProcessKiller+Restore.swift # 批量恢复入口（v0.2.8 拆出，控 file_length）
+│   │   ├── RecommendedCharger.swift   # 按机型查最低推荐充电功率（v0.2.8）
 │   │   ├── AppLister.swift            # 应用发现（.app、LaunchAgents、brew services）
 │   │   ├── HardwareMonitor.swift      # SMC 连接与读写核心
 │   │   ├── TemperatureReading.swift   # 温度传感器键映射与解码
@@ -117,6 +122,9 @@ BatKill/
 | 风扇预设管理 | `Models/FanPreset.swift` | `FanPresetStore` (UserDefaults) |
 | 角标数字 | `App/AppDelegate.swift` | `refreshBadge()` |
 | 充电器功率显示（弹出窗口） | `Services/ChargerPowerProbe.swift` + `Views/PopoverView.swift` | `ChargerPowerProbe.start()` / `stop()` / `sample()` |
+| 推荐充电器功率（按机型） | `Services/RecommendedCharger.swift` | `minimumWatts(forModel:)` / `label(forModel:)` / `currentLabel` |
+| 门控暂停文案 | `Services/RestoreScheduler.swift` | `gatePausedExplanation(reason:count:translate:)` |
+| 幽灵记录判定 / 清除 | `Services/RestoreScheduler.swift` + `Services/ProcessKiller.swift` | `isRestorablePath(_:in:)` / `clearUnrestorablePath(_:)` |
 | 国际化文案 | `Services/LocalizationManager.swift` | `translate(_:_:)` / `loc(_:_:)` |
 | 被杀应用的持久化列表 | `Services/ProcessKiller.swift` | `killedRestorePaths` (UserDefaults) |
 | 用户勾选持久化 | `Services/AppLister.swift` | `selectedPaths` (UserDefaults) |
@@ -140,7 +148,7 @@ BatKill/
 - **测试框架** — 轻量级自定义框架（`Tests/Sources/Core/TestFramework.swift`），无需 XCTest
 - **测试范围** — 模型层（AppItem、FanPreset、HardwareModels、ThresholdStore、RefreshIntervalStore）、刷新间隔换算纯函数和基础工具（Extensions、Localization）
 - **运行命令** — `bash Tests/run_tests.sh`
-- **测试数量** — 704 个断言（v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
+- **测试数量** — 826 个断言（v0.2.8 新增 `RecommendedChargerTests`、`isRestorablePath` / `pruneMissingSelections` / 门控文案用例；v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
 
 ## 反模式（禁止）
 
