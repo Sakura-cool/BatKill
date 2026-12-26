@@ -6,6 +6,11 @@ macOS menu bar tool — Automatically terminates specified apps on battery power
 
 - **Auto-terminate on battery** — Automatically kills selected apps when Mac switches to battery power (30-second delay with smart debouncing)
 - **Auto-restore on AC power** — Automatically restarts terminated apps when power is connected
+- **Charger power display** — The popover shows the charger's actual input / rated wattage (0.01 W precision, sampled only while the popover is open)
+- **Recommended charger wattage** — Shows the model's minimum recommended wattage (e.g. "≥67W"); hidden for unknown models
+- **Charger power gate** — No auto-restore while the reading is unusable (not read yet / below 5 W / attached but draining); the copy names the reason, a 90-second timeout still does not let it through, and a usable reading re-judges automatically
+- **Low charger protection** — Warns when total power is under half the recommendation; below 20% battery it suspends the selected apps and restores them once a strong enough charger is connected
+- **Multiple chargers** — Judged by the summed input power; the "rated" column shows the adapter contributing the most
 - **Smart power queue** — Debounces rapid power plug/unplug events, only acts on final state
 - **Single instance** — Duplicate launches automatically focus the existing instance
 - **Zero dependencies** — Pure `swiftc` compilation, only uses Apple SDK, no Xcode required

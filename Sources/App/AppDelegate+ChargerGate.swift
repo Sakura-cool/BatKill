@@ -419,16 +419,34 @@ extension AppDelegate {
         context.log("\(cause)，挂起选中程序")
         guard autoKillEnabled else {
             context.log("autoKill 未启用，跳过挂起")
+            // 没有挂起任何程序就没有 episode：标志留着会让 chargerPowerDispatch
+            // 之后一律返回 .none，本 AC 时段内的挂起动作被永久抑制。
+            chargerSuspensionActive = false
             powerActionInProgress = false
             return
         }
-        postSystemNotification(powerHintBody(notSupplying
-            ? loc("Charger not supplying power — check the cable", "充电器未在供电，请检查充电线")
-            : loc("Charger power insufficient — apps suspended", "充电器功率不足，已挂起选中程序")))
+        // 角落通知（用户口径 + gate-copy-matrix §2.3）：与 AC-808④ 的读取失败
+        // 同渠道。系统通知依赖用户授权，拒绝授权时这条提示会完全消失，而挂起
+        // 是个必须被看见的动作，所以走菜单栏角落提示。
+        menuBarManager?.showBriefNotification(
+            notSupplying
+                ? loc("Charger not supplying power — check the cable",
+                      "充电器未在供电，请检查充电线")
+                : loc("Charger power insufficient — apps suspended",
+                      "充电器功率不足，已挂起选中程序"),
+            duration: 8)
         processKiller.killSelected(appLister.apps, context: context.child("killSelected")) { [weak self] in
-            self?.appLister.refreshAppList()
-            self?.refreshBadge()
-            self?.powerActionInProgress = false
+            guard let self = self else { return }
+            self.appLister.refreshAppList()
+            self.refreshBadge()
+            // Nothing was actually suspended (the selected apps were not
+            // running), so there is no episode to protect: keeping the flag
+            // would make every later `chargerPowerDispatch` return `.none`
+            // for the rest of this AC session (impl-audit N1, CHANGE-107).
+            if self.processKiller.pendingRestoreCount == 0 {
+                self.chargerSuspensionActive = false
+            }
+            self.powerActionInProgress = false
         }
     }
 

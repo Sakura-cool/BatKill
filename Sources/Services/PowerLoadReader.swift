@@ -30,6 +30,15 @@ protocol PowerProfileReading {
     /// Battery current in milliamps, signed: negative means the Mac is drawing
     /// from the battery, so the adapter is not covering the load (AC-808).
     func batteryAmperageMilliamps() -> Double?
+    /// Total power of all attached chargers, in watts (v0.2.8 CHANGE-105): the
+    /// popover's weak-charger hint judges this, so two adapters add up.
+    func totalInputWatts() -> Double?
+}
+
+extension PowerProfileReading {
+    /// No charger total by default: unit-test stubs only model the basic
+    /// profile, and a missing total simply means "no hint".
+    func totalInputWatts() -> Double? { nil }
 }
 
 /// Reads the power profile needed for slope-aware restore pacing.

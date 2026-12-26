@@ -20,6 +20,7 @@ final class ChargerPowerDispatchTests: TestCase {
         testStrongChargerWithNothingSuspendedDoesNothing()
         testBatteryStateIsLeftToThePowerQueue()
         testThresholdIsHalfTheRecommendation()
+        testWeakChargerHintIgnoresBatteryLevel()
         testDrainingOnACDSuspendsRegardlessOfBattery()
         testSupplyReturnedButChargerStillWeakStaysSuspended()
     }
@@ -68,6 +69,32 @@ final class ChargerPowerDispatchTests: TestCase {
             XCTAssertEqual(self.dispatch(insufficient: true, battery: 10, onAC: false), .none)
             XCTAssertEqual(self.dispatch(insufficient: false, battery: 10, onAC: false,
                                          suspended: true), .none)
+        }
+    }
+
+    private func testWeakChargerHintIgnoresBatteryLevel() {
+        runTest("功率不足提示不看电量：AC + 总功率 < 推荐×50% + 有待恢复项即显示（CHANGE-105）") {
+            XCTAssertTrue(chargerInsufficiencyHintVisible(totalWatts: 30, recommendedWatts: 67,
+                                                          onAC: true, gated: false, pendingCount: 2),
+                          "30W 接 67W 需求：电量多少都该提示功率较小")
+            XCTAssertFalse(chargerInsufficiencyHintVisible(totalWatts: 65, recommendedWatts: 67,
+                                                           onAC: true, gated: false, pendingCount: 2),
+                           "65W 接 67W 需求不算不足（容差）")
+            XCTAssertFalse(chargerInsufficiencyHintVisible(totalWatts: 30, recommendedWatts: 67,
+                                                           onAC: true, gated: true, pendingCount: 2),
+                           "门控已成立时由门控文案说明原因，不重复提示")
+            XCTAssertFalse(chargerInsufficiencyHintVisible(totalWatts: 30, recommendedWatts: 67,
+                                                           onAC: true, gated: false, pendingCount: 0),
+                           "没有待恢复项时不显示")
+            XCTAssertFalse(chargerInsufficiencyHintVisible(totalWatts: 30, recommendedWatts: 67,
+                                                           onAC: false, gated: false, pendingCount: 2),
+                           "电池态不显示")
+            XCTAssertFalse(chargerInsufficiencyHintVisible(totalWatts: nil, recommendedWatts: 67,
+                                                           onAC: true, gated: false, pendingCount: 2),
+                           "读不到总功率不提示（不误报）")
+            XCTAssertFalse(chargerInsufficiencyHintVisible(totalWatts: 30, recommendedWatts: nil,
+                                                           onAC: true, gated: false, pendingCount: 2),
+                           "机型未收录不提示（不猜值）")
         }
     }
 

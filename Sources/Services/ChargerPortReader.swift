@@ -33,15 +33,20 @@ struct ChargerPortReading: Equatable {
     /// Power the port negotiated, in watts.
     let maxPowerWatts: Double?
 
-    /// `USB-C@3`, or `端口 #3` when the name is unknown.
+    /// `USB-C@3`, or `端口 #3` when the name is unknown. Test/API only —
+    /// the log uses `logText`, which spells the fallback as `#3` to avoid the
+    /// doubled 「供电端口 端口 #3」 (CHANGE-106 ④).
     var label: String {
         name ?? "端口 #\(index)"
     }
 
     /// One-line form for the gate log: `供电端口 USB-C@3（协商 65W）`.
     var logText: String {
-        guard let watts = maxPowerWatts else { return "供电端口 \(label)" }
-        return "供电端口 \(label)（协商 \(String(format: "%.0fW", watts))）"
+        // label already reads 端口 #3 when the layout could not be mapped, so
+        // prefixing it with 供电端口 would print 供电端口 端口 #3.
+        let port = name ?? "#\(index)"
+        guard let watts = maxPowerWatts else { return "供电端口 \(port)" }
+        return "供电端口 \(port)（协商 \(String(format: "%.0fW", watts))）"
     }
 }
 

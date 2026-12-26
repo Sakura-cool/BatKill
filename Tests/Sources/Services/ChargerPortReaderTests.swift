@@ -115,7 +115,10 @@ final class ChargerPortReaderTests: TestCase {
             let named = ChargerPortReading(index: 3, name: "USB-C@3", maxPowerWatts: 65)
             XCTAssertEqual(named.logText, "供电端口 USB-C@3（协商 65W）")
             let anonymous = ChargerPortReading(index: 2, name: nil, maxPowerWatts: nil)
-            XCTAssertEqual(anonymous.logText, "供电端口 端口 #2", "缺字段时退化为序号，不显示 0W")
+            XCTAssertEqual(anonymous.logText, "供电端口 #2", "缺字段时退化为序号，不显示 0W，也不重复「端口」")
+            let anonymousWithWatts = ChargerPortReading(index: 2, name: nil, maxPowerWatts: 65)
+            XCTAssertEqual(anonymousWithWatts.logText, "供电端口 #2（协商 65W）",
+                           "口名解析不到但协商功率可读：序号 + 功率，不重复「端口」")
         }
     }
 }

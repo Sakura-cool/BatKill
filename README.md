@@ -6,6 +6,11 @@ macOS 菜单栏工具 — 电池供电时自动终止指定软件，接入交流
 
 - **电池自动停止** — Mac 切换到电池供电后，自动终止用户勾选的软件（30秒延迟，智能去抖）
 - **接入交流电自动恢复** — 插上电源后，自动重新启动被终止的软件
+- **充电器功率显示** — 弹出窗口显示「充电器实际输入 / 额定」（实际输入 0.01W 精度，仅弹窗打开期间每秒采样）
+- **推荐充电功率** — 按机型显示「推荐 ≥67W」（14" Pro 67W / 16" Pro 140W / Air 30-35W），未收录机型不猜值
+- **充电器门控** — 功率不可用（读不到 / 太低 / 插着却在放电）时不自动恢复，文案分档并说明原因；满 90 秒判读取失败仍不放行，读数恢复即自动重判
+- **功率不足保护** — 总功率低于推荐的一半时提示更换充电器；电量 <20% 时挂起选中程序，换上够用的充电器后自动恢复
+- **多充电器** — 同时插多个充电器时按总功率判定，「额定」展示贡献最大的那枚
 - **智能电源队列** — 快速插拔电源时合并中间状态，仅对最终状态执行操作
 - **单实例运行** — 重复启动会自动聚焦已有实例
 - **零依赖** — 纯 `swiftc` 编译，仅使用 Apple SDK，无需 Xcode
@@ -72,6 +77,8 @@ Sources/
 ├── App/                        # 应用入口与委托
 │   ├── BatKillApp.swift           # @main SwiftUI 入口
 │   ├── AppDelegate.swift          # 应用委托、电源队列、窗口管理
+│   ├── AppDelegate+ChargerGate.swift # 充电器门控（判定/挂起/恢复/5s 值守）
+│   ├── UsageGuideText.swift       # 内置使用说明文案
 │   ├── BatKillFanCLI.swift        # batkill-fan 提权 CLI 入口（sudo 通道）
 │   └── CLIFanWriter.swift         # CLI 风扇写入参数解析与白名单校验
 ├── Core/                       # 基础工具
@@ -85,6 +92,12 @@ Sources/
 │   └── ThresholdStore.swift       # 温度阈值持久化存储
 ├── Services/                   # 业务逻辑层
 │   ├── BatteryMonitor.swift       # IOKit 电源状态监听
+│   ├── RestoreScheduler.swift     # 门控原因/文案/功率判定纯函数（可单测）
+│   ├── PowerLoadReader.swift      # 实时输入 / 总功率 / 电池电流读取
+│   ├── ChargerPowerProbe.swift    # 弹窗打开期间的充电功率采样
+│   ├── ChargerAdapterSelector.swift # 多充电器：最佳适配器选择 / 总功率汇总
+│   ├── ChargerPortReader.swift    # 供电端口识别与日志留档
+│   ├── RecommendedCharger.swift   # 按机型查推荐充电功率
 │   ├── ProcessKiller.swift        # 终止/恢复应用、启动代理、后台服务
 │   ├── AppLister.swift            # 应用发现（.app、LaunchAgents、brew services）
 │   ├── HardwareMonitor.swift      # SMC 连接与读写核心
@@ -109,7 +122,7 @@ Sources/
 └── UI/                         # 系统级 UI
     └── MenuBarManager.swift       # NSStatusItem、角标渲染、右键菜单、通知面板
 Tests/
-├── Sources/                    # 单元测试（405 用例，自研轻量框架）
+├── Sources/                    # 单元测试（967 用例，自研轻量框架）
 │   ├── Models/                    # AppItem/FanPreset/FanCurve/ThresholdStore/HardwareModels
 │   ├── Services/                  # FanController/FanInstallManager/HardwareMonitor/Updater/TemperatureReading/ProcessKiller 等
 │   └── integration/               # 集成测试（风扇通道 / 更新通道，零依赖 bash）

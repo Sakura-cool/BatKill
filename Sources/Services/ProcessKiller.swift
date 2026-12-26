@@ -222,6 +222,16 @@ final class ProcessKiller: ObservableObject {
             removePending(appId, using: apps)
             restoreCount += 1
             postRestoreNotification(names: [name])
+        } else {
+            logger("恢复 \(appId) 失败")
+            if !isRestorablePath(appId, in: apps) {
+                // BUG-010 / AC-801: the inline "恢复" entry is one of the three
+                // restore entries, so it must drop records that no strategy can
+                // ever restore — otherwise the count can never reach zero from
+                // here (CHANGE-108).
+                logger("清除不可恢复记录: \(appId)")
+                clearUnrestorablePath(appId)
+            }
         }
     }
 
@@ -250,10 +260,13 @@ final class ProcessKiller: ObservableObject {
                 if let name = self.restoreSingleApp(appId, using: apps) {
                     restoredNames.append(name)
                     restoredIds.append(appId)
-                } else if !isRestorablePath(appId, in: apps) {
-                    // BUG-010: no strategy can ever restore this record.
-                    logger("restoreSelected: 清除不可恢复记录: \(appId)")
-                    DispatchQueue.main.async { self.clearUnrestorablePath(appId) }
+                } else {
+                    logger("恢复 \(appId) 失败")
+                    if !isRestorablePath(appId, in: apps) {
+                        // BUG-010: no strategy can ever restore this record.
+                        logger("清除不可恢复记录: \(appId)")
+                        DispatchQueue.main.async { self.clearUnrestorablePath(appId) }
+                    }
                 }
             }
 

@@ -116,10 +116,11 @@ func gatePausedExplanation(reason: RestoreGateReason,
 }
 
 /// Second caption line under the popover explanation: what the hold is
-/// waiting for before it can decide (AC-808). Only the two waiting states have
-/// a next step — the others are verdicts (insufficient / not supplying /
-/// battery / user pause) with nothing left to read. Returns nil so the view
-/// renders a single line.
+/// waiting for before it can decide (AC-808). Four states carry a next step:
+/// the two waiting ones, the read-failure one (a 5s poll re-judges it) and
+/// `.insufficientCharger` (AC-807①: swap in a stronger charger and it restores
+/// by itself). The verdicts with nothing left to read — battery / user pause /
+/// contact issue / not supplying — return nil so the view renders one line.
 func gatePausedNextStep(reason: RestoreGateReason,
                         translate: (String, String) -> String) -> String? {
     switch reason {
@@ -143,7 +144,9 @@ func gatePausedNextStep(reason: RestoreGateReason,
 /// Whether the reason is one of the "waiting for a usable reading" holds
 /// (AC-808): the only states that may still turn into a usable reading (and
 /// the only ones whose copy names what it is waiting for). The read-failure
-/// state is excluded: it is terminal until the charger is plugged in again.
+/// state is excluded because its copy names no pending reading — it is not a
+/// terminal state though: the 5s recovery poll keeps re-judging it and returns
+/// to a waiting state as soon as a usable reading appears (AC-808④).
 func isChargerPowerWaitReason(_ reason: RestoreGateReason) -> Bool {
     reason == .chargerPowerUnread
         || reason == .chargerPowerPending
@@ -357,6 +360,17 @@ func chargerIsInsufficient(ratedWatts: Double?, recommendedWatts: Double?,
     guard let rated = ratedWatts, let recommended = recommendedWatts,
           rated > 0, recommended > 0 else { return false }
     return rated < recommended * tolerance
+}
+
+/// Whether the popover shows the weak-charger hint line (v0.2.8 CHANGE-105).
+/// The insufficiency is judged on power only — the battery level never hides
+/// it — but the hint is only useful when nothing is actually held: with the
+/// gate up the copy already names the reason (CHANGE-103), and on battery the
+/// restore is not running anyway.
+func chargerInsufficiencyHintVisible(totalWatts: Double?, recommendedWatts: Double?,
+                                     onAC: Bool, gated: Bool, pendingCount: Int) -> Bool {
+    guard onAC, !gated, pendingCount > 0 else { return false }
+    return chargerIsInsufficient(ratedWatts: totalWatts, recommendedWatts: recommendedWatts)
 }
 
 /// Whether the handshake power is still unknown or below the usable floor

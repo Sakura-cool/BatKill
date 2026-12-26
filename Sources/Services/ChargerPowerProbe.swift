@@ -87,6 +87,11 @@ final class ChargerPowerProbe: ObservableObject {
     /// Latest sample; nil while on battery power (nothing to show there).
     @Published private(set) var reading: ChargerPowerReading?
 
+    /// Total power of all attached chargers, in watts (CHANGE-105). The
+    /// popover's "low charger power" hint is judged on this instead of the
+    /// single adapter's rating, so several adapters add up. Cleared on stop.
+    @Published private(set) var totalWatts: Double?
+
     /// Re-sample cadence while the popover is open on AC (AC-702, CHANGE-087).
     static let sampleInterval: TimeInterval = 1
 
@@ -142,6 +147,7 @@ final class ChargerPowerProbe: ObservableObject {
         isRunning = false
         generation += 1
         reading = nil
+        totalWatts = nil
         if wasRunning {
             debugLog("[ChargerPowerProbe] 停止采样（面板关闭或电池供电，共 \(sampleCount) 次）")
         }
@@ -156,6 +162,7 @@ final class ChargerPowerProbe: ObservableObject {
         sampleCount += 1
         guard reader.isExternalConnected() else {
             reading = nil
+            totalWatts = nil
             logSample("电池供电，暂停采样")
             return
         }
@@ -164,6 +171,7 @@ final class ChargerPowerProbe: ObservableObject {
             ratedWatts: usable(reader.chargerWatts())
         )
         reading = sample
+        totalWatts = reader.totalInputWatts()
         logSample(ChargerPowerFormat.text(for: sample))
     }
 

@@ -109,30 +109,46 @@ struct PopoverView: View {
                 badgeView
             }
 
-            Divider()
-
             // ── Badge Explanation ──
             // Contextual text explaining what the badge number means. When the
             // automatic restore is gated the icon turns into an orange warning
             // and the copy names the reason (v0.2.8 AC-806).
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Image(systemName: explanationIcon)
-                        .foregroundColor(isRestoreGated ? .orange : .secondary)
-                        .font(.caption)
-                    Text(explanationText)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                }
-                // AC-808: the waiting states name what they wait for; the
-                // read-failure state says a usable reading is awaited (a 5s
-                // poll re-judges it, no replug needed).
-                if let hint = gateNextStepText {
-                    Text(hint)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                        .padding(.leading, 16)
+            // Hidden when nothing is pending: with an empty badge the copy would
+            // read "0 个应用恢复暂缓" (impl-audit A2, CHANGE-106) — a gate that
+            // holds nothing has nothing to explain, and the corner notification
+            // already reported the charger state.
+            if badgeCount > 0 {
+                Divider()
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Image(systemName: explanationIcon)
+                            .foregroundColor(explanationIconTint)
+                            .font(.caption)
+                        Text(explanationText)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                    }
+                    // AC-808: the waiting states name what they wait for; the
+                    // read-failure state says a usable reading is awaited (a 5s
+                    // poll re-judges it, no replug needed).
+                    if let hint = gateNextStepText {
+                        Text(hint)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .padding(.leading, 16)
+                    }
+                    // CHANGE-105: the charger is too weak but the battery is
+                    // fine, so the restore still runs (only slower). The
+                    // insufficiency is displayed regardless of the battery
+                    // level; it must not claim a hold here, hence the neutral
+                    // "takes longer" wording.
+                    if let advisory = weakChargerAdvisoryText {
+                        Text(advisory)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .padding(.leading, 16)
+                    }
                 }
             }
 
@@ -369,6 +385,24 @@ struct PopoverView: View {
         return gatePausedNextStep(reason: processKiller.restoreGateReason) { lm.translate($0, $1) }
     }
 
+    /// Second caption line when the charger is weaker than this Mac wants but
+    /// the battery is fine (v0.2.8 CHANGE-105): the restore still runs, just
+    /// slower, so the copy must not claim a hold. Judged on the chargers' total
+    /// power via `chargerIsInsufficient`, which looks at power only — the
+    /// battery level decides the wording, never whether it is displayed.
+    private var weakChargerAdvisoryText: String? {
+        let visible = chargerInsufficiencyHintVisible(
+            totalWatts: chargerPower.totalWatts,
+            recommendedWatts: RecommendedCharger.currentMinimumWatts,
+            onAC: !batteryMonitor.isOnBattery,
+            gated: isRestoreGated,
+            pendingCount: badgeCount
+        )
+        guard visible else { return nil }
+        return lm.translate("Low charger power — restore time extended",
+                            "充电器功率较小，恢复时间将延长")
+    }
+
     private var explanationIcon: String {
         // "Reading charger power" is a wait, not a fault: keep the neutral AC
         // glyph instead of the orange warning triangle. "Charger not
@@ -379,6 +413,16 @@ struct PopoverView: View {
             return waiting ? "bolt.slash" : "exclamationmark.triangle.fill"
         }
         return batteryMonitor.isOnBattery ? "arrow.triangle.2.circlepath" : "bolt.slash"
+    }
+
+    /// Icon colour for the explanation line. The waiting states are a wait, not
+    /// a fault, so they stay neutral grey even while the gate is up — matching
+    /// the neutral bolt.slash the copy matrix lists for them (AC-806 例外).
+    private var explanationIconTint: Color {
+        guard isRestoreGated else { return .secondary }
+        let waiting = processKiller.restoreGateReason == .chargerPowerPending
+            || processKiller.restoreGateReason == .chargerPowerUnread
+        return waiting ? .secondary : .orange
     }
 
     /// Right-aligned "推荐 ≥67W" line (v0.2.8 AC-805): this Mac's lowest

@@ -14,13 +14,18 @@ private final class StubPowerReader: PowerProfileReading {
     var external: Bool
     var input: Double?
     var rated: Double?
+    /// Total charger power; the popover's weak-charger hint judges this
+    /// (CHANGE-105), so the stub can report several adapters adding up.
+    var total: Double?
     private(set) var inputReads = 0
     private(set) var externalChecks = 0
 
-    init(external: Bool = true, input: Double? = 30, rated: Double? = 65) {
+    init(external: Bool = true, input: Double? = 30, rated: Double? = 65,
+         total: Double? = 65) {
         self.external = external
         self.input = input
         self.rated = rated
+        self.total = total
     }
 
     func currentPowerWatts() -> Double? {
@@ -37,6 +42,8 @@ private final class StubPowerReader: PowerProfileReading {
 
     /// Unused by the probe; present to satisfy the protocol (AC-808).
     func batteryAmperageMilliamps() -> Double? { nil }
+
+    func totalInputWatts() -> Double? { total }
 }
 
 /// Captures scheduled work so tests drive the 1s ticks manually.
@@ -71,6 +78,7 @@ final class ChargerPowerProbeTests: TestCase {
         testZeroReadingShowsPlaceholder()
         testSubCentReadingShowsPlaceholder()
         testRatedWattageMissingDegrades()
+        testTotalWattsTracksChargers()
     }
 
     // MARK: - Formatting (pure)
@@ -277,6 +285,30 @@ final class ChargerPowerProbeTests: TestCase {
             } else {
                 XCTAssertNotNil(probe.reading, "接电时应有占位读数")
             }
+        }
+    }
+
+    private func testTotalWattsTracksChargers() {
+        runTest("ChargerPowerProbe：采样发布总功率，电池态/停止后清空（CHANGE-105）") {
+            let reader = StubPowerReader(input: 30, rated: 65, total: 95)
+            let (probe, spy) = makeProbe(reader)
+            probe.start()
+
+            XCTAssertEqualWithAccuracy(probe.totalWatts ?? -1, 95, accuracy: 0.0001,
+                                       "两个充电器时应发布汇总功率，而不是单枚额定")
+            reader.total = 30
+            spy.fire(0)
+            XCTAssertEqualWithAccuracy(probe.totalWatts ?? -1, 30, accuracy: 0.0001,
+                                       "每次采样都重新读取总功率")
+
+            reader.external = false
+            spy.fire(1)
+            XCTAssertNil(probe.totalWatts, "电池态清空，提示行随之消失")
+
+            reader.external = true
+            spy.fire(2)
+            probe.stop()
+            XCTAssertNil(probe.totalWatts, "面板关闭后清空，不留陈旧提示")
         }
     }
 

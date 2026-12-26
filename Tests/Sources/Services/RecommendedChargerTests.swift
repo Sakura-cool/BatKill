@@ -97,6 +97,9 @@ final class RecommendedChargerTests: TestCase {
             XCTAssertFalse(chargerIsInsufficient(ratedWatts: 34, recommendedWatts: 67))
             XCTAssertTrue(chargerIsInsufficient(ratedWatts: 69, recommendedWatts: 140))
             XCTAssertFalse(chargerIsInsufficient(ratedWatts: 70, recommendedWatts: 140))
+            // 0 值 / 负值不得误判为「功率不足」（读不到归等待态处理）。
+            XCTAssertFalse(chargerIsInsufficient(ratedWatts: 0, recommendedWatts: 67))
+            XCTAssertFalse(chargerIsInsufficient(ratedWatts: -1, recommendedWatts: 67))
         }
 
         runTest("功率未确认：读到 <5W 或未读到 → 暂缓（不判为功率不足）") {
@@ -117,8 +120,9 @@ final class RecommendedChargerTests: TestCase {
             XCTAssertFalse(batteryIsDraining(amperageMilliamps: nil), "读不到不判放电（不误拦）")
         }
 
-        runTest("门控判据用握手功率：握手 ≥5W 且未放电才放行，放电一律未在供电") {
-            // 入参是握手功率（AdapterDetails.Watts），不是实时 SystemPowerIn。
+        runTest("门控判据用总功率：≥5W 且未放电才放行，放电一律未在供电") {
+            // 入参是总功率（单充电器即握手 AdapterDetails.Watts，多充电器为
+            // IPDInputPower 汇总），不是实时 SystemPowerIn。
             XCTAssertEqual(chargerHoldReason(inputWatts: nil, amperageMilliamps: nil), .chargerPowerUnread)
             XCTAssertEqual(chargerHoldReason(inputWatts: nil, amperageMilliamps: -834), .chargerPowerUnread,
                            "连握手功率都读不到时不说「未在供电」")
@@ -138,12 +142,12 @@ final class RecommendedChargerTests: TestCase {
                          "5W 边界算够用；-50mA 是噪声容差，不算放电")
         }
 
-        runTest("等待态：只有「等待」类原因随读数变化，读取失败是终态") {
+        runTest("等待态：只有「等待」类原因随读数变化，读取失败不算等待态") {
             XCTAssertTrue(isChargerPowerWaitReason(.chargerPowerUnread))
             XCTAssertTrue(isChargerPowerWaitReason(.chargerPowerPending))
             XCTAssertTrue(isChargerPowerWaitReason(.chargerNotSupplying))
             XCTAssertFalse(isChargerPowerWaitReason(.chargerPowerReadFailed),
-                           "读取失败要等重新插拔，不再随读数变化")
+                           "读取失败不写「在等什么」，但每 5s 仍自动重判（AC-808④）")
             XCTAssertFalse(isChargerPowerWaitReason(.insufficientCharger))
         }
 
@@ -199,7 +203,7 @@ final class RecommendedChargerTests: TestCase {
                            "待重新读到可用功率后再进行判定")
         }
 
-        runTest("门控文案：等待态第二行说明在等什么，其他原因没有第二行") {
+        runTest("门控文案：第二行只给 4 个原因（未读取 / 正在读取 / 读取失败 / 功率不足）") {
             XCTAssertEqual(gatePausedNextStep(reason: .chargerPowerUnread, translate: zhCopy),
                            "待读取到功率后再进行判定")
             XCTAssertEqual(gatePausedNextStep(reason: .chargerPowerPending, translate: zhCopy),
