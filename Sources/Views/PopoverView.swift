@@ -60,6 +60,8 @@ struct PopoverView: View {
                 Text(powerText)
                     .font(.caption)
                     .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Image(systemName: batteryMonitor.isOnBattery ? "battery.25" : "powerplug.fill")
                     .font(.caption)
                     .foregroundColor(batteryMonitor.isOnBattery ? .red : .green)
@@ -214,7 +216,7 @@ struct PopoverView: View {
             }
         }
         .padding()
-        .frame(width: 320)
+        .frame(width: 260)
         .onAppear { startChargerPowerIfNeeded() }
         .onDisappear { chargerPower.stop() }
         // Switching power source while the popover is open: stop on battery,
@@ -362,7 +364,7 @@ struct PopoverView: View {
     /// the charger in use -- and hidden when the model is not in the table.
     private var recommendedChargerText: String? {
         guard !batteryMonitor.isOnBattery, let label = RecommendedCharger.currentLabel else { return nil }
-        return lm.translate("Recommended \(label)", "推荐 \(label)")
+        return lm.translate("\(label)", "推荐 \(label)")
     }
 
     /// Summary line showing total app count and how many are running.
@@ -374,7 +376,7 @@ struct PopoverView: View {
 
     // MARK: - Restore Progress (compact popover variant)
 
-    /// Compact linear restore progress bar tailored to the 320pt popover: a
+    /// Compact linear restore progress bar tailored to the 260pt popover: a
     /// slim ProgressView plus a single-line caption. Reads ProcessKiller's
     /// published progress directly (the same source as the shared
     /// RestoreProgressRow in SettingsView) but keeps the caption to one line
@@ -401,7 +403,7 @@ struct PopoverView: View {
     /// Single-line progress caption reusing the shared translation keys
     /// ("Restored %d / %d", "Restoring %@…", "Next: %@") so wording matches
     /// SettingsView / PendingRestoreSheet. The wait-interval segment is
-    /// intentionally omitted to keep the line within 320pt.
+    /// intentionally omitted to keep the line within 260pt.
     private var restoreProgressCaption: String {
         let restored = lm.translate(
             "Restored %d / %d",
