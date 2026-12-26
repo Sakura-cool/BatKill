@@ -77,5 +77,30 @@ final class AppListerTests: TestCase {
                                               selfBundleIdentifier: selfBundleID),
                           "bundleIdentifier 比较应大小写敏感")
         }
+
+        // MARK: - Ghost selection pruning (v0.2.8, BUG-010 / AC-802)
+
+        runTest("幽灵勾选：磁盘上不存在的路径被删除") {
+            let kept = pruneMissingSelections(["/Applications/Alive.app", "/Applications/Gone.app"]) {
+                $0 == "/Applications/Alive.app"
+            }
+            XCTAssertEqual(kept, ["/Applications/Alive.app"])
+        }
+
+        runTest("幽灵勾选：存在但未扫到的路径保留（不误取消勾选）") {
+            let paths = ["/Applications/Alive.app", "/opt/homebrew/opt/colima"]
+            let kept = pruneMissingSelections(paths) { _ in true }
+            XCTAssertEqual(kept, paths, "存在性为唯一判据，与是否在当前扫描结果无关")
+        }
+
+        runTest("幽灵勾选：全部缺失 → 空；空集 → 空") {
+            XCTAssertEqual(pruneMissingSelections(["/a", "/b"]) { _ in false }, [])
+            XCTAssertEqual(pruneMissingSelections([]) { _ in true }, [])
+        }
+
+        runTest("幽灵勾选：保留项顺序不变") {
+            let kept = pruneMissingSelections(["/c", "/a", "/b"]) { $0 != "/b" }
+            XCTAssertEqual(kept, ["/c", "/a"])
+        }
     }
 }

@@ -350,6 +350,12 @@ final class RestoreSchedulerTests: TestCase {
                     cpuIdx += 1
                     return v
                 },
+                // Deterministic power profile: ample headroom keeps the
+                // power-slope interval at the 2s floor, so the assertion checks
+                // CPU pacing only. Without this the test reads the real charger
+                // state and fails whenever the battery is charging hard
+                // (headroom ≈ 0 → interval 20s).
+                powerSampler: { PowerSample(power: 10, charger: 65, health: 1, level: 0.9) },
                 sleep: { sleepIntervals.append($0) },
                 suppressCompletionNotification: true)
             killer.restoreSequential(using: [], manual: true, testHooks: hooks,
@@ -495,6 +501,43 @@ final class RestoreSchedulerTests: TestCase {
             let worst = powerRestoreInterval(currentPowerW: 65, chargerWatts: 65,
                                              batteryHealth: 0.3, batteryLevel: 0.1, measuredSlope: 99)
             XCTAssertEqual(worst, 20)
+        }
+
+        // MARK: - Restorable pending record (v0.2.8, BUG-010)
+
+        func item(_ path: String, _ category: AppCategory, label: String? = nil) -> AppItem {
+            AppItem(name: "Test", bundleIdentifier: nil, path: path,
+                    processName: "Test", isSelected: true, isSystemApp: false,
+                    category: category, serviceLabel: label)
+        }
+
+        runTest("待恢复：.app bundle 恒可恢复（无需在列表中）") {
+            XCTAssertTrue(isRestorablePath("/Applications/TestApp.app", in: []))
+            XCTAssertTrue(isRestorablePath(
+                "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper.app", in: []),
+                "helper bundle 同样由 NSWorkspace 打开")
+        }
+
+        runTest("待恢复：launchAgent / service 在列表中可恢复") {
+            let agent = item(NSHomeDirectory() + "/Library/LaunchAgents/x.plist", .launchAgent, label: "com.test.x")
+            let service = item("/opt/homebrew/opt/colima", .service, label: "homebrew.mxcl.colima")
+            let apps = [agent, service]
+            XCTAssertTrue(isRestorablePath(agent.path, in: apps))
+            XCTAssertTrue(isRestorablePath(service.path, in: apps))
+        }
+
+        runTest("待恢复：系统守护进程不可恢复（BUG-010 幽灵记录）") {
+            XCTAssertFalse(isRestorablePath("/usr/libexec/GamePolicyAgent", in: []),
+                           "无任何恢复策略，必须清除而不是永久 pending")
+        }
+
+        runTest("待恢复：不在列表的 service / custom 路径不可恢复") {
+            let service = item("/opt/homebrew/opt/colima", .service, label: "homebrew.mxcl.colima")
+            XCTAssertFalse(isRestorablePath(service.path, in: []),
+                           "路径不在扫描结果时无法定位服务，视为不可恢复")
+            let custom = item("/usr/local/bin/mytool", .custom)
+            XCTAssertFalse(isRestorablePath(custom.path, in: [custom]),
+                           "custom 类别没有恢复策略")
         }
     }
 }

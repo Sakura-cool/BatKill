@@ -127,8 +127,20 @@ final class AppLister: ObservableObject {
                 self.apps = newApps
                 self.isLoading = false
                 self.hasLoaded = true
+                self.pruneStaleSelections()
             }
         }
+    }
+
+    /// Drops persisted selections whose path no longer exists on disk (v0.2.8,
+    /// BUG-010). Paths that merely fell out of the current scan are kept: an app
+    /// that is not running yet must not silently lose the user's checkbox.
+    private func pruneStaleSelections() {
+        let before = selectedPaths
+        let kept = pruneMissingSelections(Array(before)) { FileManager.default.fileExists(atPath: $0) }
+        guard kept.count != before.count else { return }
+        selectedPaths = Set(kept)
+        logger("pruneStaleSelections: 修剪幽灵勾选 \(before.count - kept.count) 条（磁盘上已不存在）")
     }
 
     /// Toggles the selection state of an app and persists the change.
@@ -547,4 +559,16 @@ final class AppLister: ObservableObject {
 
         return nil
     }
+}
+
+// MARK: - Ghost selection pruning (v0.2.8, BUG-010)
+
+/// Drops persisted selections that no longer exist on disk.
+///
+/// Existence is the only criterion: a path that merely fell out of the current
+/// scan (an app that is not running yet, a non-standard install path) must keep
+/// the user's checkbox, so `apps.contains` is deliberately not consulted
+/// (AC-802). Order of the surviving paths is preserved.
+func pruneMissingSelections(_ paths: [String], exists: (String) -> Bool) -> [String] {
+    paths.filter { exists($0) }
 }

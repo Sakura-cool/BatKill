@@ -55,6 +55,30 @@ enum RestoreGateReason: Equatable {
     case contactIssue
 }
 
+// MARK: - Gated Restore Copy (v0.2.8, AC-806)
+
+/// Popover explanation while the automatic restore is held by the gate.
+///
+/// The popover used to promise "n 个应用将在接电时恢复" even when the gate was
+/// holding the restore, so the copy contradicted the actual state (nothing
+/// would restore). Each reason now names itself (AC-806). Localization is
+/// injected so the three branches are unit-testable without a manager.
+func gatePausedExplanation(reason: RestoreGateReason,
+                           count: Int,
+                           translate: (String, String) -> String) -> String {
+    switch reason {
+    case .lowBattery:
+        return translate("\(count) app(s) paused: battery below 20%",
+                         "因电量低于 20%，\(count) 个应用暂停恢复")
+    case .paused:
+        return translate("\(count) app(s) paused: auto-restore paused",
+                         "因自动恢复已暂停，\(count) 个应用暂停恢复")
+    case .contactIssue:
+        return translate("\(count) app(s) paused: unstable power contact",
+                         "因电源接触不良，\(count) 个应用暂停恢复")
+    }
+}
+
 // MARK: - Restore Notification Mode (v0.2.6)
 
 /// Restore notification flavor: sequential (ordered, interval-paced) vs
@@ -218,6 +242,24 @@ func orderedRestorePaths(_ killed: [String], _ suspended: [String]) -> [String] 
         result.append(path)
     }
     return result
+}
+
+// MARK: - Restorable pending record (v0.2.8, BUG-010)
+
+/// Whether a pending-restore record can actually be restored.
+///
+/// Mirrors the three strategies inside `restoreSingleApp`: an `.app` bundle is
+/// relaunched via `NSWorkspace`, and a launch agent / service is relaunched
+/// through `launchctl` / brew. Anything else -- a system daemon that lives
+/// outside the scanned directories (`/usr/libexec/GamePolicyAgent`), or a stale
+/// helper path from an older app version -- has no strategy and returns `nil`
+/// forever. Such records must be cleared instead of staying pending (BUG-010),
+/// while genuinely restorable records keep their pending slot so a transient
+/// failure can be retried (AC-803).
+func isRestorablePath(_ appId: String, in apps: [AppItem]) -> Bool {
+    if appId.hasSuffix(".app") { return true }
+    guard let app = apps.first(where: { $0.id == appId }) else { return false }
+    return app.category == .launchAgent || app.category == .service
 }
 
 // MARK: - Kill notification grouping (v0.2.6, AC-609)
@@ -435,6 +477,13 @@ extension ProcessKiller {
                     }
                 } else {
                     restoreCtx.log("恢复 \(appId) 失败")
+                    if !isRestorablePath(appId, in: apps) {
+                        // BUG-010: a record with no restore strategy can never
+                        // succeed -- clear it so the badge can reach zero and the
+                        // sequence stops retrying it on every refresh.
+                        restoreCtx.log("清除不可恢复记录: \(appId)")
+                        DispatchQueue.main.async { self.clearUnrestorablePath(appId) }
+                    }
                 }
                 let pAfter = testHooks.powerSampler?() ?? Self.samplePower(powerReader)
                 let dt = Date().timeIntervalSince(tBefore)
