@@ -52,6 +52,16 @@ final class MenuBarManager: NSObject, ObservableObject {
     /// the size of its content as the popover's copy grows and shrinks.
     private var contentSizeObservation: NSKeyValueObservation?
 
+    /// Lightweight re-measure poll while the panel is open (BUG-012 /
+    /// CHANGE-110). `preferredContentSize` does not reliably emit KVO
+    /// notifications when the SwiftUI content changes (verified on-device:
+    /// the content gained a gate explanation plus a second button and no
+    /// notification fired), so the panel would keep the size it had when
+    /// opened and clip the new copy. The poll calls the idempotent
+    /// `fitPopoverToContent` (early-returns when the size is unchanged) and
+    /// is invalidated in `closePopoverPanel`.
+    private var contentResizeTimer: Timer?
+
     /// Content size the panel had when it was last fitted. Reused for the
     /// first frame of the next open so the panel does not flash at a stale
     /// (too short) height before SwiftUI reports its layout.
@@ -272,6 +282,22 @@ final class MenuBarManager: NSObject, ObservableObject {
             self?.hostingController?.view.layoutSubtreeIfNeeded()
             self?.fitPopoverToContent()
         }
+        startContentResizePolling()
+    }
+
+    /// Starts the 0.5s re-measure poll that keeps the panel sized to its
+    /// content while it is open (BUG-012). See `contentResizeTimer` for why
+    /// KVO alone is not enough. The poll is cheap: `fitPopoverToContent`
+    /// returns early when the measured size has not changed.
+    private func startContentResizePolling() {
+        contentResizeTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self, let hosting = self.hostingController else { return }
+            hosting.view.layoutSubtreeIfNeeded()
+            self.fitPopoverToContent()
+        }
+        timer.tolerance = 0.15
+        contentResizeTimer = timer
     }
 
     /// Tracks the SwiftUI view's preferred size and resizes the panel with it,
@@ -345,6 +371,8 @@ final class MenuBarManager: NSObject, ObservableObject {
         }
         contentSizeObservation?.invalidate()
         contentSizeObservation = nil
+        contentResizeTimer?.invalidate()
+        contentResizeTimer = nil
         popoverPanel?.close()
         popoverPanel = nil
         hostingController = nil
