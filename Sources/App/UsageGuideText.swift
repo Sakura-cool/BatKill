@@ -5,118 +5,240 @@
 //  Extracted from `AppDelegate` (which hit SwiftLint's 1000-line file_length
 //  gate) and kept alongside the other App-layer presentation helpers.
 //
-//  Mirrors docs/USAGE.md minus the installation section — the app is already
-//  installed when this guide is reachable.
+//  Structure follows the implementation as of v0.2.9: six numbered sections
+//  (battery saver, restoring on AC, status-bar popover, hardware monitor and
+//  fans, updates, FAQ). Copy must match the shipped behaviour — the gate
+//  wording mirrors `versions/v0.2.8/product/gate-copy-matrix.md`.
+//  Mirrors docs/USAGE.md minus the installation section (the app is already
+//  installed when this guide is reachable).
 
 import AppKit
 
 extension AppDelegate {
-    /// Compact usage-guide body: battery saver, power contact issues, fan
-    /// control, presets, and the temperature threshold guard.
+    /// Compact usage-guide body, organised into six sections so the scrollable
+    /// alert reads as a guide rather than a wall of text. Split in two so each
+    /// function stays under SwiftLint's 130-line body limit.
     func usageGuideText() -> String {
-        localizationManager.translate(
-            "Battery saver:\n"
-            + "1. Click the menu-bar battery icon → Settings\n"
-            + "2. Tick apps to auto-stop on battery\n"
-            + "3. Unplug → apps close after 30s; replug → they restore\n"
-            + "\n"
-            + "Power contact issues:\n"
-            + "If power flips 3+ times within 10s, a standalone dialog asks you to "
-            + "pause / ignore & continue / stop. On battery there is nothing to "
-            + "continue, so only ignore or stop is offered. Unplug while it is open "
-            + "and it collapses to a single OK after 5s.\n"
-            + "BatKill never lists itself: suspending itself would freeze the very "
-            + "code that must resume your apps.\n"
-            + "Pending records that can never be restored (not an .app bundle and "
-            + "absent from the app list) are cleared automatically with a log line "
-            + "instead of pinning the badge; selections whose path was deleted from "
-            + "disk are pruned on the next refresh. While auto-restore is held, the "
-            + "popover explains why (e.g. battery below 20%, restore paused).\n"
-            + "Auto-restore also waits for the charger: while the battery is below 20% "
-            + "and the adapter is under half of this Mac's recommended minimum, or "
-            + "while the battery still drains during a restore, it stays paused until a "
-            + "bigger charger arrives or the battery stops dropping. From 20% up a weak "
-            + "charger only slows the restore down. Supply is judged on the wattage the "
-            + "adapter reports after the identification handshake, not on the live input "
-            + "watts (the live field reads 0.00W for long stretches even on a good "
-            + "adapter). An unreadable handshake gives \"charger power not read yet\", a "
-            + "handshake under 5W, or a usable handshake whose battery current is still "
-            + "unread, gives \"reading "
-            + "charger power\" (each with a hint of what it is waiting for), and a "
-            + "draining battery gives \"charger not supplying power\" whatever the "
-            + "handshake says. If the handshake stays unusable for 90 seconds the restore "
-            + "is judged failed and stays paused; a 5-second check re-judges it and "
-            + "releases as soon as a usable reading returns, with a corner notice that this charge "
-            + "looks abnormal. None of these claim insufficient power, and the readout "
-            + "shows \"-\" instead of 0.00W.\n\n"
-            + "Charger power:\n"
-            + "On AC, the popover shows delivered / rated watts after the plug icon "
-            + "(e.g. 26.69W / 65W). Delivered watts keep 0.01W precision (two "
-            + "decimals); the rated side is a nameplate value. It reads once when "
-            + "the panel opens and then re-reads every second while the panel "
-            + "stays open; nothing is read or shown on battery, and closing the "
-            + "panel stops sampling at once. "
-            + "Right after plugging in, a side that is not ready yet shows \"-\" "
-            + "(e.g. - / 65W) — never 0W. A delivered value far below the rated "
-            + "wattage while the battery still drains means the charger is too weak. "
-            + "The same row also shows this Mac's recommended minimum "
-            + "(e.g. Recommended ≥67W): the lowest wattage that keeps the Mac "
-            + "running without draining the battery, matched to the model.\n\n"
-            + "Fan control:\n"
-            + "1. Open the temperature window\n"
-            + "2. First use: tap Enable Fan Control, enter admin password once\n"
-            + "3. Per fan pick Auto / Fixed / Curve\n"
-            + "   - Auto: system-managed\n"
-            + "   - Fixed: drag the slider (applies after 0.1s)\n"
-            + "   - Curve: edit nodes on the chart (applies after 0.1s)\n"
-            + "4. Status badge next to the picker shows Applied/Applying\n\n"
-            + "Presets:\n"
-            + "Save the current layout, apply or delete saved presets.\n\n"
-            + "Threshold guard:\n"
-            + "Set 60-120°C; above it fans return to system control.",
-            "电池省电：\n"
-            + "1. 点菜单栏电池图标 → 设置\n"
-            + "2. 勾选电池供电时自动停止的软件\n"
-            + "3. 拔电源 → 30 秒后自动关闭；插回 → 自动恢复\n"
-            + "\n"
-            + "电源接触不良：\n"
-            + "10 秒内电源翻转 ≥3 次会弹出独立对话框，让你选择\n"
-            + "「暂停恢复 / 继续忽略异常，继续恢复 / 停止」；电池供电时不提供\n"
-            + "「继续恢复」（恢复只发生在接电）。弹窗期间拔电持续 5 秒后\n"
-            + "收敛为单一「知道了」。\n"
-            + "列表中不含 BatKill 自身：挂起自身会冻结负责恢复的程序本身。\n"
-            + "待恢复列表里无法恢复的记录（既不是 .app，也不在应用列表）会自动清除并记日志，不再卡住徽标；\n"
-            + "磁盘上已删除的旧勾选会在列表刷新时自动修剪。\n"
-            + "自动恢复被暂停时，弹出窗口说明句会写明原因（如「因电量低于 20%，n 个应用暂停恢复」）。\n"
-            + "充电器功率不足时同样不自动恢复，但只在电量低于 20% 时拦：额定不到本机推荐最小功率的一半，\n"
-            + "或恢复中接电电量仍在下降，都会暂停并提示换更大功率的充电器，换好或电量止跌后自动继续；\n"
-            + "电量高于 20% 时弱充电器只让恢复变慢，不会拦住。\n"
-            + "供电是否可用看「握手功率」（系统识别适配器后报出的功率，如 65W），不看实时输入功率——\n"
-            + "实时输入会在插着好适配器时整段读 0.00W，只用于显示与恢复节奏。\n"
-            + "握手读不到 → 「暂未读取到充电器充电功率」；握手 <5W、或握手够但电池电流读不到（且没放电）→ 「正在读取充电器功率」，\n"
-            + "各带一行「待…再判定」；电池在放电（插着却在用电池）→ 「充电器未在供电」并提示检查充电线。\n"
-            + "前两种情况满 90 秒仍读不到可用握手，判定读取失败，提示「充电器功率读取失败」并在角落提示\n"
-            + "「本次充电存在异常，请检查充电器与连接」，不放行；之后每 5 秒复查，读数恢复可用就自动重判。\n"
-            + "这些情况都不说成功率不足，功率显示为「-」而不是 0.00W。\n\n"
-            + "充电器功率：\n"
-            + "接电时，弹出窗口插头图标后显示「实际输入 / 额定」瓦数（如 26.69W / 65W），\n"
-            + "实际输入保留两位小数（精度 0.01W），额定为标称值；\n"
-            + "打开面板即读一次，之后面板打开期间每秒刷新一次；关闭面板立即停止读取，电池供电时不显示。\n"
-            + "刚插上电源时未就绪的一侧显示「-」（如 - / 65W），不会显示 0W。\n"
-            + "实际输入明显低于额定且电量仍在下降，说明充电器功率不足。\n"
-            + "同一行右侧还显示本机「推荐 ≥67W」：让这台 Mac 正常使用且电池不放电所需的最低功率（按机型自动匹配）。\n\n"
-            + "风扇控制：\n"
-            + "1. 打开温度窗口\n"
-            + "2. 首次使用：点「启用风扇控制」并输入一次管理员密码\n"
-            + "3. 每把风扇可选 自动 / 定速 / 调速\n"
-            + "   - 自动：交还系统控制\n"
-            + "   - 定速：拖动滑块（0.1 秒后生效）\n"
-            + "   - 调速：编辑曲线节点（0.1 秒后生效）\n"
-            + "4. 模式行状态徽标显示「已生效/生效中」\n\n"
-            + "预设：\n"
-            + "保存当前布局，一键应用或删除预设。\n\n"
-            + "温度阈值保护：\n"
-            + "设置 60-120°C，超过后风扇自动交还系统。"
-        )
+        localizationManager.translate(usageGuideTextEN(), usageGuideTextZH())
+    }
+
+    /// English half of `usageGuideText()` (same structure as the Chinese half).
+    private func usageGuideTextEN() -> String {
+        """
+        Battery saver (auto-stop)
+        1. Right-click the menu-bar battery icon -> Show Window, then tick the apps to stop on battery
+        2. Pick a pause method per app: Suspend / Graceful quit / Force quit
+           - Suspend: freezes the process and thaws it exactly on AC; keeps all state,
+             saves less power
+           - Graceful quit: lets the app save and exit, then relaunches it on AC
+           - Force quit: ends it immediately; saves the most power, keeps no state
+        3. Unplug: ticked apps are handled after 30 seconds. Replug: they restore automatically
+        4. Fast plug/unplug cycles are merged and only the final power state runs
+        5. Core system components (Dock / Finder / WindowServer ...) never appear in the list
+
+        Restoring on AC
+        1. Default is sequential: one app at a time, spaced about 2-10 seconds by current CPU load
+        2. Three manual entry points
+           - Settings "Restore Sequentially": restores the pending list one by one
+           - Settings "Bulk Quick Restore": restores everything at once, may stutter (asks first)
+           - "Restore" on a pending row: restores just that app, bypassing the auto-restore gate
+        3. The gate only holds automatic restores
+           - Battery below 20%: restores pause and resume once it reaches 20%
+           - Charger too weak: total power under half of this Mac's recommended value.
+             It only holds while the battery is below 20%; from 20% up the popover just adds
+             "restore time extended" and nothing is held
+           - Charger power unreadable: on hold with a hint of what it is waiting for, for up to
+             90 seconds. After that it reports "charger power unreadable" plus a corner notice
+             "this charge looks abnormal, check the charger and cable", then re-judges every
+             5 seconds and releases as soon as a usable reading returns
+           - Plugged in but still draining: "charger not supplying power" - restores pause, the
+             ticked apps are suspended, and a corner notice asks you to check the cable.
+             Everything clears and resumes once power actually flows
+           - Unstable contact: 3+ power flips within 10 seconds raise a dialog with choices
+        4. While held, the popover sentence names the reason
+           (battery / weak charger / unstable contact / not supplying / reading)
+        5. Supply is judged on the wattage the charger reports after identification (e.g. 65W),
+           not on the 0.01W live input figure; with several chargers the sum of all inputs is used
+        6. Pending records that can never be restored (not an .app and absent from the app list)
+           are cleared automatically with a log line; selections whose path was deleted from disk
+           are pruned on the next refresh
+
+        Status-bar popover
+        1. Power row: "AC Power" on AC, battery percentage on battery
+        2. On AC it shows "delivered / rated" plus "Recommended >=67W"
+           - Delivered keeps two decimals and refreshes once a second while the panel is open;
+             sampling stops as soon as it closes
+           - Right after plugging in, a side that is not ready shows "-", never 0
+           - "Recommended >=67W" is the lowest wattage that keeps this Mac running without
+             draining the battery, matched to the model
+        3. The badge counts pending restores
+        4. Quick action: "Kill Now" when nothing is pending (stops ticked apps that are running);
+           it becomes "Restore Sequentially / Bulk Quick Restore" while apps are pending
+
+        Hardware monitor and fan control
+        1. Right-click the menu-bar battery icon -> Temperature Monitor for core temperatures and fan speeds
+        2. First use: tap "Enable Fan Control" and enter the admin password once
+        3. Each fan has three modes, applied immediately
+           - Auto: hands control back to the system
+           - Fixed: drag the slider, written after 0.1s
+           - Curve: a temperature-to-speed curve; edit nodes by click or drag, written after 0.1s
+        4. The badge next to the picker shows Applied / Applying
+        5. Presets save the current layout and can be applied or deleted in one click
+        6. Threshold guard: set 60-120 degrees C; above it fans return to the system and come back
+           to your settings once it cools down
+
+        Updates
+        1. A check runs 30 seconds after launch. When a new version exists, the "What's New"
+           window appears once per version, so the same release never nags you twice
+        2. Clicking the version label in the settings title bar checks manually; a new version
+           shows the same window first, and the download starts only after you press "Update Now"
+        3. After updating, the first launch shows this version's notes once; closing it keeps it
+           from coming back
+        4. A newer release later on raises the notice again, and so on
+
+        FAQ
+        1. An app did not come back: make sure you are on AC with at least 20% battery,
+           or press "Restore Sequentially"
+        2. Restoring is slow: the sequential spacing grows with CPU load, which is expected
+        3. "Charger not supplying power": check the cable and port, or use a bigger charger
+        4. Fan settings do nothing: enable fan control first (needs the admin password once)
+        5. Temperatures are missing: some models use different sensor keys, which is normal
+        """
+    }
+
+    /// Chinese half of `usageGuideText()`.
+    private func usageGuideTextZH() -> String {
+        """
+        一、电池省电（自动停止）
+        1. 右键菜单栏电池图标 -> 显示窗口，勾选需要省电的软件
+        2. 每个软件可选暂停方式：挂起 / 优雅退出 / 强制退出
+           - 挂起：冻结进程、接电精确解冻，内存与状态全保留，省电较弱
+           - 优雅退出：让软件自己落盘再退出，接电后重新启动
+           - 强制退出：直接结束，最省电，不保留状态
+        3. 拔掉电源 30 秒后按各自方式处理；插回电源自动恢复
+        4. 快速插拔会合并，只按最终电源状态执行一次
+        5. 系统核心组件（Dock / Finder / WindowServer 等）不会出现在列表里
+
+        二、接电恢复
+        1. 默认「依次恢复」：一次恢复一个，间隔按当前 CPU 占用约 2~10 秒
+        2. 三个手动入口
+           - 设置页「依次恢复」：按待恢复列表顺序逐个恢复
+           - 设置页「批量快速恢复」：一次全部恢复，可能短暂卡顿（执行前确认）
+           - 待恢复列表行内「恢复」：只恢复那一个，不受自动恢复门控限制
+        3. 门控只拦自动恢复
+           - 电量低于 20%：暂停恢复，充到 20% 后自动继续
+           - 充电器功率不足：总功率不到本机推荐值的一半。电量低于 20% 才拦，
+             电量 20% 以上只在弹窗多一行「充电器功率较小，恢复时间将延长」
+           - 读不到充电器功率：暂缓并说明在等什么，最多等 90 秒；
+             满 90 秒判「充电器功率读取失败」并在角落提示「本次充电存在异常，
+             请检查充电器与连接」，之后每 5 秒复查，读到可用功率自动重判
+           - 插着充电器却在放电：判「充电器未在供电」，暂停恢复并挂起选中程序，
+             角落提示「充电器未在供电，请检查充电线」；真正供电后自动清并恢复
+           - 电源接触不良：10 秒内电源翻转 3 次以上，按弹窗选择处理
+        4. 被拦住时，弹窗说明句写明原因（电量 / 功率不足 / 接触不良 / 未在供电 / 读取中）
+        5. 供电够不够看充电器识别后报出的功率（如 65W），不看 0.01W 的实时输入功率；
+           插多个充电器时按各输入之和判断
+        6. 永远恢复不了的待恢复记录（不是 .app 也不在应用列表）会自动清除并记日志；
+           磁盘上已删除的旧勾选会在列表刷新时自动修剪
+
+        三、状态栏弹出窗口
+        1. 电源行：接电显示「交流电」，电池供电显示电量百分比
+        2. 接电时显示「实际输入 / 额定」与「推荐 ≥67W」
+           - 实际输入保留两位小数，面板打开期间每秒刷新，关闭即停止读取
+           - 刚插上或读数未就绪时显示「-」，不会显示 0
+           - 「推荐 ≥67W」是让本机正常使用且电池不放电所需的最低功率，按机型匹配
+        3. 右上角徽标数字 = 待恢复数量
+        4. 快捷按钮：没有待恢复时是「立即停止」（停止已勾选且在运行的软件）；
+           有待恢复时切换为「依次恢复 / 批量快速恢复」
+
+        四、硬件监控与风扇控制
+        1. 右键菜单栏电池图标 -> 温度监控，查看各核心温度与风扇转速
+        2. 首次使用风扇控制：点「启用风扇控制」并输入一次管理员密码
+        3. 每把风扇三种模式，切换立即生效
+           - 自动：交还系统控制
+           - 定速：拖动滑块设定转速，0.1 秒后写入
+           - 调速：按温度-转速曲线调速，点节点改值或拖拽，0.1 秒后写入
+        4. 模式行徽标显示「已生效 / 生效中」
+        5. 预设：保存当前布局，一键应用或删除
+        6. 温度阈值保护：设 60~120°C，超过自动交还系统控制，降温后恢复用户设置
+
+        五、更新
+        1. 启动 30 秒后自动检查新版本；发现后弹出「更新内容」窗口，同一版本只提醒一次
+        2. 设置页标题栏点版本号可手动检查；发现新版本同样先展示更新内容，
+           点「立即更新」才开始下载
+        3. 更新完成后首次启动展示一次本次更新内容，关闭后不再弹出
+        4. 出现更新的版本时会再次提醒，依次循环
+
+        六、常见问题
+        1. 软件停止后没恢复：确认已接电、电量 ≥20%，或手动点「依次恢复」
+        2. 恢复很慢：依次恢复的间隔随 CPU 占用变长，属正常
+        3. 提示充电器未在供电：检查线材与接口，必要时换更大功率充电器
+        4. 风扇设置不生效：先确认已启用风扇控制（需要一次管理员密码）
+        5. 温度不显示：部分机型传感器键不同，属正常差异
+        """
+    }
+
+    /// Shows the built-in usage guide in a modal alert. Content mirrors
+    /// docs/USAGE.md minus the installation section (the app is already
+    /// installed when this is reachable).
+    @objc func titleBarHelpClicked() {
+        let alert = NSAlert()
+        alert.messageText = localizationManager.translate("BatKill Usage Guide", "BatKill 使用说明书")
+        // The guide is long; informativeText has no scroll view and clips the
+        // tail (v0.2.9 BUG-013), so the body goes in a scrollable accessory.
+        alert.informativeText = ""
+        alert.accessoryView = usageGuideScrollView()
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: localizationManager.translate("OK", "知道了"))
+        // The text view sizes itself to its content after the alert lays the
+        // accessory out, which leaves the clip view scrolled into the middle;
+        // reset it to the top once the sheet is actually on screen.
+        if let scroll = alert.accessoryView as? NSScrollView {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                scroll.contentView.scroll(to: .zero)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        }
+        if let win = settingsWindow {
+            alert.beginSheetModal(for: win)
+        } else {
+            alert.runModal()
+        }
+    }
+
+    /// Scrollable body for the usage-guide alert (v0.2.9, BUG-013). `NSAlert`'s
+    /// `informativeText` is laid out without a scroll view and clips whatever
+    /// does not fit, so the guide is long enough to lose its tail. The text
+    /// lives in a read-only, selectable text view inside an `NSScrollView`
+    /// used as the alert's accessory view instead.
+    func usageGuideScrollView() -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = false
+        // Overlay-style scrollers fade out until you scroll, which makes the
+        // view look like plain clipped text; legacy keeps the bar on screen.
+        scroll.scrollerStyle = .legacy
+        scroll.borderType = .bezelBorder
+        let size = NSSize(width: 460, height: 340)
+        scroll.frame = NSRect(origin: .zero, size: size)
+        if let textView = scroll.documentView as? NSTextView {
+            textView.isEditable = false
+            textView.isSelectable = true
+            textView.drawsBackground = false
+            textView.font = .systemFont(ofSize: 12)
+            textView.textColor = .labelColor
+            textView.textContainerInset = NSSize(width: 6, height: 8)
+            textView.isVerticallyResizable = true
+            textView.isHorizontallyResizable = false
+            textView.autoresizingMask = [.width]
+            textView.textContainer?.widthTracksTextView = true
+            textView.frame = NSRect(x: 0, y: 0,
+                                    width: size.width - NSScroller.scrollerWidth(for: .regular,
+                                                                                 scrollerStyle: .legacy),
+                                    height: size.height)
+            textView.string = usageGuideText()
+            textView.scrollToBeginningOfDocument(nil)
+        }
+        return scroll
     }
 }

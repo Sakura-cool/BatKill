@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
 
     /// Reference to the settings window so we can avoid creating duplicates and
     /// so sheet-style prompts (usage guide) can attach to it.
-    private var settingsWindow: NSWindow?
+    var settingsWindow: NSWindow?
 
     /// Reference to the temperature/hardware-monitor window.
     private var temperatureWindow: NSWindow?
@@ -92,7 +92,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
 
     /// True during a manual update check or install; further title-bar
     /// version clicks are ignored until the flow finishes.
-    private var isManualUpdateInFlight = false
+    var isManualUpdateInFlight = false
+
+    /// The one-shot update overview window (v0.2.9, AC-901~905). Created on
+    /// demand and destroyed on close; `whatsNewMode` / `whatsNewVersion` carry
+    /// the memory key to write when it closes (see AppDelegate+WhatsNew.swift).
+    var whatsNewWindow: NSWindow?
+    var whatsNewMode: WhatsNewView.Mode?
+    var whatsNewVersion: String?
+    /// Local ⌘W monitor for the overview window (see `installWhatsNewKeyMonitor()`).
+    var whatsNewKeyMonitor: Any?
 
     /// Combine subscriptions for power state, app list, and restore count.
     private var cancellables     = Set<AnyCancellable>()
@@ -280,10 +289,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             }
         }
 
-        // 4. Check GitHub for a new release in the background, but defer
+        // 4. One-shot post-update overview (v0.2.9 AC-901): show 2s after
+        //    launch when this version was never shown before. Offline-safe.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            self?.maybeShowPostUpdateOverview()
+        }
+
+        // 5. Check GitHub for a new release in the background, but defer
         //    by 30s to avoid slowing cold-start and to respect network latency.
+        //    A newer version raises the overview window once per remote
+        //    version (v0.2.9 AC-902) — no longer silent.
         DispatchQueue.main.asyncAfter(deadline: .now() + 30.0) { [weak self] in
-            self?.versionChecker.checkForUpdate()
+            self?.versionChecker.checkForUpdate { result in
+                guard case .hasUpdate = result, let self else { return }
+                if let remote = self.versionChecker.latestVersion {
+                    self.maybeShowUpdateAvailable(remote: remote, force: false)
+                }
+            }
         }
 
         // 5. Listen for window-open requests via NotificationCenter.
@@ -418,22 +440,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         window.addTitlebarAccessoryViewController(accessory)
     }
 
-    /// Shows the built-in usage guide in a modal alert. Content mirrors
-    /// docs/USAGE.md minus the installation section (the app is already
-    /// installed when this is reachable).
-    @objc private func titleBarHelpClicked() {
-        let alert = NSAlert()
-        alert.messageText = localizationManager.translate("BatKill Usage Guide", "BatKill 使用说明书")
-        alert.informativeText = usageGuideText()
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: localizationManager.translate("OK", "知道了"))
-        if let win = settingsWindow {
-            alert.beginSheetModal(for: win)
-        } else {
-            alert.runModal()
-        }
-    }
-
     /// Opens the project's GitHub repository in the default browser when the
     /// title-bar app name is clicked.
     @objc private func titleBarNameClicked() {
@@ -457,8 +463,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             guard let self else { return }
             switch result {
             case .hasUpdate:
-                logger("Manual check: update available, starting download")
-                self.updater.downloadAndInstall()
+                // v0.2.9 AC-903: show the overview window first; the download
+                // only starts when the user taps "Update Now" in it.
+                logger("Manual check: update available, showing overview")
+                if let remote = self.versionChecker.latestVersion {
+                    self.maybeShowUpdateAvailable(remote: remote, force: true)
+                }
             case .upToDate:
                 let msg = self.localizationManager.translate(
                     "You're up to date!", "已是最新版本")
@@ -479,7 +489,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     /// Unlocks the title-bar version button after the manual update flow
     /// reaches a terminal state (alert dismissed or download finished).
     /// Success relaunches the app, so this normally only runs on failure.
-    private func finishManualUpdateFlow() {
+    func finishManualUpdateFlow() {
         isManualUpdateInFlight = false
         titleBarVersionButton?.isEnabled = true
     }
@@ -545,7 +555,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
 
     /// Brings the application to the foreground, activating it so its
     /// windows become key. Uses the macOS 14+ API when available.
-    private func activateApp() {
+    func activateApp() {
         if #available(macOS 14.0, *) {
             NSApp.activate()
         } else {
@@ -559,6 +569,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             settingsWindow = nil
         } else if window === temperatureWindow {
             temperatureWindow = nil
+        } else if window === whatsNewWindow {
+            // Closing by red light / ⌘W also counts as "already seen"
+            // (v0.2.9 AC-901/902: never bother the user twice).
+            whatsNewWindow = nil
+            removeWhatsNewKeyMonitor()
+            recordWhatsNewShown()
         }
     }
 

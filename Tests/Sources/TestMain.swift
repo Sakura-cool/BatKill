@@ -40,6 +40,7 @@ struct TestMain {
         TestRunner.register("ChargerAdapterSelectorTests") { ChargerAdapterSelectorTests() }
         TestRunner.register("ChargerPowerDispatchTests") { ChargerPowerDispatchTests() }
         TestRunner.register("RecommendedChargerTests") { RecommendedChargerTests() }
+        TestRunner.register("UpdateNotesTests") { UpdateNotesTests() }
 
         // Run all tests
         TestRunner.runAll()

@@ -1,7 +1,7 @@
 # BatKill — 项目知识库
 
 **更新日期:** 2026-12-27
-**版本:** v0.2.8（CHANGE-089~104：幽灵待恢复记录修复 + 幽灵勾选修剪 + 推荐充电器功率 + 门控暂停文案 + 充电器功率不足门控 + 功率不可用门控 + 门控阈值/读取超时定档 + 门控改用总功率 + 端口补位 + 弹窗渲染修复 + 多充电器总和口径 + 功率不足挂起与插拔订阅 + 未在供电挂起；v0.2.7 已发布 @ `9352ee7`）
+**版本:** v0.2.9（CHANGE-111/112：一次性「更新概览」窗口 + 应用内说明书改为可滚动并按实现重写；上一版 v0.2.8 未发布内容一并包含：幽灵待恢复记录修复 + 幽灵勾选修剪 + 推荐充电器功率 + 门控文案与功率门控；生产版本 v0.2.7 @ `9352ee7`）
 **技术栈:** Swift 5 / SwiftUI / AppKit / IOKit / Combine / AuthorizationServices
 **目标系统:** macOS 14.0+ (arm64 + x86_64)
 **Bundle ID:** com.batkill.app
@@ -37,6 +37,8 @@
 - **幽灵记录自愈** — 待恢复列表中无法恢复的路径（非 `.app` 且不在应用列表）在恢复失败后自动清除并记 `清除不可恢复记录`，徽标可归零；`selectedAppPaths` 中磁盘上已不存在的路径在列表刷新时自动修剪（v0.2.8，BUG-010）
 - **充电器功率显示** — 接电时状态栏弹出窗口在交流电图标后显示「充电器实际输入 / 额定」功率（如 `26.69W / 65W`，**实际输入 0.01W 精度**）：**仅在弹出窗口打开期间采样、每 1s 刷新一次**，关闭面板或电池供电时完全不采样；**未就绪的一侧显示 `-` 占位（不显示 `0W`）**；**同时插多个充电器时「实际输入」是所有输入之和，「额定」取贡献最高那个适配器的握手功率**（`ChargerAdapterSelector.bestWatts` 按 `BestAdapterIndex`，残留项不选中）（v0.2.7/v0.2.8，`ChargerPowerProbe` 复用 `PowerLoadReader`；`MenuBarManager.onPopoverClose` 兜底停止循环；CHANGE-102）
 - **自动更新** — 从 GitHub Release 检测并下载更新
+- **更新概览窗口（v0.2.9）** — 更新后首次启动弹一次本次更新内容（场景 A，按钮「关闭」）；发现新版自动弹同一窗口（场景 B，按钮「稍后 / 立即更新」），手动点标题栏版本号发现新版同样先弹窗、不再直接下载；内容以**内置双语摘要**为主（`UpdateNotes.swift` 按版本号索引，离线可用），未收录版本回退 GitHub Release `body` 纯文本，都没有时用通用文案；以**版本号**为记忆单位（`lastShownOverviewVersion` / `lastNotifiedRemoteVersion`），关闭（按钮 / 红绿灯 / ⌘W）即写键，同一版本最多打扰一次，出现更新的版本再次提醒、依次循环
+- **应用内说明书（v0.2.9）** — 设置页标题栏「?」打开，正文六节（电池省电 / 接电恢复 / 状态栏弹出窗口 / 硬件监控与风扇 / 更新 / 常见问题）中英逐条对齐；长文本放在 `NSTextView.scrollableTextView()`（只读可选 460×340、`scrollerStyle = .legacy` 滚动条常显）作为 `NSAlert.accessoryView`，打开后 0.3s 复位到顶部（BUG-013）
 
 ## 目录结构
 
@@ -47,6 +49,8 @@ BatKill/
 │   │   ├── BatKillApp.swift           # @main SwiftUI 入口
 │   │   ├── AppDelegate.swift          # 应用委托、电源队列、窗口管理
 │   │   ├── AppDelegate+ChargerGate.swift # 充电器功率不足门控（v0.2.8，控 file_length）
+│   │   ├── AppDelegate+WhatsNew.swift   # 更新概览窗口触发与记忆键（v0.2.9）
+│   │   ├── UsageGuideText.swift        # 应用内说明书正文 + 滚动视图（v0.2.9）
 │   │   └── CLIFanWriter.swift         # CLI 风扇写入（管理员提权通道）
 │   ├── Core/                       # 基础工具
 │   │   ├── Logger.swift               # 文件日志 (/tmp/batkill.log)
@@ -62,6 +66,7 @@ BatKill/
 │   │   ├── ProcessKiller.swift        # 终止/恢复应用、启动代理、后台服务
 │   │   ├── ProcessKiller+Restore.swift # 批量恢复入口（v0.2.8 拆出，控 file_length）
 │   │   ├── RecommendedCharger.swift   # 按机型查最低推荐充电功率（v0.2.8）
+│   │   ├── UpdateNotes.swift          # 内置双语更新摘要表 + 去重判定（v0.2.9）
 │   │   ├── AppLister.swift            # 应用发现（.app、LaunchAgents、brew services）
 │   │   ├── HardwareMonitor.swift      # SMC 连接与读写核心
 │   │   ├── TemperatureReading.swift   # 温度传感器键映射与解码
@@ -125,6 +130,9 @@ BatKill/
 | 温度刷新间隔 | `Views/RefreshIntervalSection.swift` + `Models/RefreshIntervalStore.swift` | `TemperatureRefreshIntervalStore` / `refreshTickInterval` |
 | 风扇预设管理 | `Models/FanPreset.swift` | `FanPresetStore` (UserDefaults) |
 | 角标数字 | `App/AppDelegate.swift` | `refreshBadge()` |
+| 更新概览窗口（A 更新后 / B 发现新版） | `App/AppDelegate+WhatsNew.swift` + `Views/WhatsNewView.swift` | `maybeShowPostUpdateOverview()` / `maybeShowUpdateAvailable(remote:force:)` / `showWhatsNewWindow(version:…)` / `recordWhatsNewShown()` |
+| 更新摘要与去重判定 | `Services/UpdateNotes.swift` | `notes(forVersion:)` / `shouldShowPostUpdate(current:lastShown:)` / `shouldNotifyUpdate(remote:current:lastNotified:)` |
+| 应用内说明书 | `App/UsageGuideText.swift` | `usageGuideText()` / `usageGuideScrollView()` / `titleBarHelpClicked()` |
 | 充电器功率显示（弹出窗口） | `Services/ChargerPowerProbe.swift` + `Views/PopoverView.swift` | `ChargerPowerProbe.start()` / `stop()` / `sample()` |
 | 推荐充电器功率（按机型） | `Services/RecommendedCharger.swift` | `minimumWatts(forModel:)` / `label(forModel:)` / `currentLabel` |
 | 功率不足挂起 / 插拔订阅 | `Sources/App/AppDelegate.swift` + `Sources/App/AppDelegate+ChargerGate.swift` | `chargerPowerDispatch` / `suspendSelectedForChargerHold(reason:context:)` / `restoreAfterChargerSuspension` / `evaluateChargerPowerWatch` |
@@ -144,7 +152,7 @@ BatKill/
 - **文件日志** → `/tmp/batkill.log`，带时间戳
 - **零外部依赖** — 仅使用 Apple SDK
 - **国际化** — 英文 + 简体中文，所有面向用户的文案使用 `lm.translate(en, zh)`
-- **UserDefaults key**: `killedRestorePaths`, `selectedAppPaths`, `knownSystemPaths`, `autoKillEnabled`, `appLanguage`, `fanPresets`, `activeFanPresetId`, `cpuTemperatureBadge`, `temperatureThreshold`, `temperatureRefreshSeconds`
+- **UserDefaults key**: `killedRestorePaths`, `selectedAppPaths`, `knownSystemPaths`, `autoKillEnabled`, `appLanguage`, `fanPresets`, `activeFanPresetId`, `cpuTemperatureBadge`, `temperatureThreshold`, `temperatureRefreshSeconds`, `lastShownOverviewVersion`, `lastNotifiedRemoteVersion`
 - **电源动作队列** — 通过合并中间状态实现去抖 + 操作完成后冷却延时（30秒延迟），禁止内联调用
 - **管理员授权** — 通过 `AuthorizationServices` 实现一次性会话授权（`AuthorizationCreate` + `AuthorizationCopyRights`）
 - **SMC 写入** — 风扇转速 `fpe2` 类型需 ×4 写入；`flt` 类型使用 Float32 编码
@@ -155,7 +163,7 @@ BatKill/
 - **测试框架** — 轻量级自定义框架（`Tests/Sources/Core/TestFramework.swift`），无需 XCTest
 - **测试范围** — 模型层（AppItem、FanPreset、HardwareModels、ThresholdStore、RefreshIntervalStore）、刷新间隔换算纯函数和基础工具（Extensions、Localization）
 - **运行命令** — `bash Tests/run_tests.sh`
-- **测试数量** — 967 个断言（v0.2.8 新增 `RecommendedChargerTests`、`ChargerPortReaderTests`、`ChargerAdapterSelectorTests`、`ChargerPowerDispatchTests`、`isRestorablePath` / `pruneMissingSelections` / 门控文案用例；v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
+- **测试数量** — **1045** 个断言（v0.2.9 新增 `UpdateNotesTests` 78 断言：版本号规范化、内置摘要表结构、两个去重判定纯函数、脏记忆键视为从未展示过、通用兜底串；v0.2.8 新增 `RecommendedChargerTests`、`ChargerPortReaderTests`、`ChargerAdapterSelectorTests`、`ChargerPowerDispatchTests`、`isRestorablePath` / `pruneMissingSelections` / 门控文案用例；v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
 
 ## 反模式（禁止）
 

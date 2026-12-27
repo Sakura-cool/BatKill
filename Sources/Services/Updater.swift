@@ -60,6 +60,11 @@ final class VersionChecker: ObservableObject {
     /// The latest version string from GitHub (nil until first check).
     @Published var latestVersion: String?
 
+    /// Release notes body of the latest release (nil until first check).
+    /// Used as the plain-text fallback content of the update overview
+    /// window when the version has no built-in notes (v0.2.9, AC-902/905).
+    @Published var latestReleaseNotes: String?
+
     /// Whether a newer version is available.
     @Published var hasUpdate = false
 
@@ -121,6 +126,7 @@ final class VersionChecker: ObservableObject {
 
             DispatchQueue.main.async {
                 self.latestVersion = remote
+                self.latestReleaseNotes = release.body
                 let newer = self.isNewer(remote: remote)
                 self.hasUpdate = newer
                 completion?(newer ? .hasUpdate : .upToDate)
