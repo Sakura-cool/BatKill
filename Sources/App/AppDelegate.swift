@@ -672,19 +672,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             .sink { [weak self] _ in self?.refreshBadge() }
             .store(in: &cancellables)
 
-        // When pending restore count changes, refresh the badge.
+        // When pending restore count changes, refresh the badge. `@Published`
+        // emits from `willSet`, so `processKiller.pendingRestoreCount` still
+        // reads the *previous* value inside the sink -- use the emitted count
+        // directly, otherwise the badge lags one change behind (D-002).
         processKiller.$pendingRestoreCount
-            .sink { [weak self] _ in self?.refreshBadge() }
+            .sink { [weak self] count in
+                guard let self = self, self.appLister.hasLoaded else { return }
+                self.menuBarManager?.updateBadge(count: count)
+            }
             .store(in: &cancellables)
 
         // On first successful app-list load, show the badge and trigger
         // the initial power action if the machine is already on battery.
+        // Also re-syncs the badge after *every* completed scan: `apps` is
+        // published before `hasLoaded` flips true, and a count change landing
+        // while a scan runs is skipped by the guard above, so without this
+        // re-sync the badge can stay stuck on a stale number (D-002).
         appLister.$hasLoaded
             .sink { [weak self] loaded in
-                guard loaded, let self = self, !self.hasAppeared else { return }
+                guard loaded, let self = self else { return }
+                self.menuBarManager?.updateBadge(count: self.processKiller.pendingRestoreCount)
+                guard !self.hasAppeared else { return }
                 self.hasAppeared = true
-                self.refreshBadge()
-                self.queuePowerAction(isOnBattery: batteryMonitor.isOnBattery)
+                self.queuePowerAction(isOnBattery: self.batteryMonitor.isOnBattery)
             }
             .store(in: &cancellables)
 
