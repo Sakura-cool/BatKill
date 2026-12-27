@@ -39,7 +39,12 @@ enum UpdateNotes {
                 improved: [
                     "手动检查更新发现新版时，先展示更新内容，由你确认后再下载"
                 ],
-                fixed: []
+                fixed: [
+                    "应用内说明书内容较多时被裁切、无法滚动",
+                    "更新概览窗口内容较高时被压扁、正文溢出窗口外",
+                    "关闭更新概览窗口后同一版本仍可能再次弹出",
+                    "Intel Mac 上 CPU 温度显示为 0，风扇曲线与超温保护失效"
+                ]
             ),
             en: UpdateNoteSections(
                 added: [
@@ -49,7 +54,12 @@ enum UpdateNotes {
                 improved: [
                     "Manual update check now shows release notes first — you decide before downloading"
                 ],
-                fixed: []
+                fixed: [
+                    "In-app usage guide was clipped with no scrollbar — it now scrolls",
+                    "The overview window could be squashed with text overflowing — its height now follows the content",
+                    "Closing the overview window could still re-show the same version",
+                    "CPU temperature read 0 on Intel Macs, disabling fan curves and over-heat protection"
+                ]
             )
         ),
         "0.2.8": LocalizedUpdateNotes(

@@ -54,5 +54,48 @@ final class TemperatureReadingTests: TestCase {
             let temp = decodeSMCTemperature(bytes: [0x46], dataType: HardwareMonitor.sp78Type)
             XCTAssertEqual(temp, 0, "不足 2 字节返回 0")
         }
+
+        // MARK: - BUG-017: architecture-neutral maxCPUTemp
+
+        runTest("maxCPUTemp：Apple Silicon 名称（P-Core / Die）取最热，聚合行不参与") {
+            let sensors = [
+                TemperatureSensor(key: "Tp01", name: "CPU P-Core 1", temperature: 62.5, category: .cpu),
+                TemperatureSensor(key: "Tp0E", name: "CPU Die", temperature: 70.5, category: .cpu),
+                TemperatureSensor(key: "Tp0B", name: "CPU E-Core Aggregate", temperature: 99.0, category: .cpu)
+            ]
+            XCTAssertEqualWithAccuracy(HardwareMonitor.maxCPUTemp(from: sensors), 70.5, accuracy: 0.01,
+                                       "Apple Silicon：不应被 E-Core Aggregate 的假高值带偏")
+        }
+
+        runTest("maxCPUTemp：Intel 名称（CPU Package / CPU Core N）不再恒为 0") {
+            let sensors = [
+                TemperatureSensor(key: "TCPU", name: "CPU Package", temperature: 58.0, category: .cpu),
+                TemperatureSensor(key: "TC0C", name: "CPU Core 0", temperature: 65.0, category: .cpu),
+                TemperatureSensor(key: "TG0P", name: "GPU Package", temperature: 44.0, category: .gpu)
+            ]
+            XCTAssertEqualWithAccuracy(HardwareMonitor.maxCPUTemp(from: sensors), 65.0, accuracy: 0.01,
+                                       "Intel：修复前名字前缀过滤只认 CPU P-Core → 0")
+        }
+
+        runTest("maxCPUTemp：合成聚合行即使数值畸高也排除") {
+            let sensors = [
+                TemperatureSensor(key: "TC0C", name: "CPU Core 0", temperature: 50.0, category: .cpu),
+                TemperatureSensor(key: "AGG_P", name: "CPU Core Aggregate", temperature: 120.0, category: .cpu)
+            ]
+            XCTAssertEqualWithAccuracy(HardwareMonitor.maxCPUTemp(from: sensors), 50.0, accuracy: 0.01)
+        }
+
+        runTest("maxCPUTemp：无 CPU 传感器 → 0（不崩、不猜）") {
+            let sensors = [TemperatureSensor(key: "TG0D", name: "GPU Die", temperature: 55.0, category: .gpu)]
+            XCTAssertEqual(HardwareMonitor.maxCPUTemp(from: sensors), 0)
+            XCTAssertEqual(HardwareMonitor.maxCPUTemp(from: []), 0)
+        }
+
+        runTest("coreAggregateLabel：聚合行按架构命名（P-Core / Core / 无）") {
+            XCTAssertEqual(HardwareMonitor.coreAggregateLabel(for: ["CPU P-Core 1", "CPU E-Core 1"]), "P-Core")
+            XCTAssertEqual(HardwareMonitor.coreAggregateLabel(for: ["CPU Package", "CPU Core 0"]), "Core")
+            XCTAssertNil(HardwareMonitor.coreAggregateLabel(for: ["CPU Package", "GPU Die"]))
+            XCTAssertNil(HardwareMonitor.coreAggregateLabel(for: []))
+        }
     }
 }

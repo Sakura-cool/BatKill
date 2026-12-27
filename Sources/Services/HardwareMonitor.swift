@@ -44,7 +44,8 @@ final class HardwareMonitor: ObservableObject {
     /// Whether the CPU has exceeded the thermal threshold.
     @Published var thermalThrottled = false
 
-    /// Highest individual P-Core temperature (excluding aggregates).
+    /// Hottest CPU-category temperature; aggregate rows are excluded
+    /// (`HardwareMonitor.maxCPUTemp(from:)`, architecture-neutral — BUG-017).
     @Published var maxCPUTemp: Double = 0
 
     /// 5-second rolling average of maxCPUTemp (smoothed to avoid spike false triggers).
@@ -198,8 +199,7 @@ final class HardwareMonitor: ObservableObject {
             guard let self else { return }
             let temps = self.readTemperatures()
             let fans = self.readFans()
-            let cpuTemps = temps.filter { $0.category == .cpu && !$0.name.contains("Aggregate") }.map(\.temperature)
-            let maxTemp = cpuTemps.max() ?? 0
+            let maxTemp = HardwareMonitor.maxCPUTemp(from: temps)
             DispatchQueue.main.async {
                 self.temperatures = temps
                 self.fans = fans
@@ -276,10 +276,7 @@ final class HardwareMonitor: ObservableObject {
             }
 
             if self.tempCursor == 0 {
-                let pCoreTemps = self.tempAccumulator
-                    .filter { $0.name.hasPrefix("CPU P-Core ") && !$0.name.contains("Aggregate") }
-                    .map(\.temperature)
-                let maxTemp = pCoreTemps.max() ?? 0
+                let maxTemp = HardwareMonitor.maxCPUTemp(from: self.tempAccumulator)
                 let batch = self.tempAccumulator
 
                 self.tempAccumulator = []
@@ -350,10 +347,7 @@ final class HardwareMonitor: ObservableObject {
             }
 
             if self.cpuGpuCursor == 0 {
-                let pCoreTemps = self.cpuGpuAccumulator
-                    .filter { $0.name.hasPrefix("CPU P-Core ") && !$0.name.contains("Aggregate") }
-                    .map(\.temperature)
-                let maxTemp = pCoreTemps.max() ?? 0
+                let maxTemp = HardwareMonitor.maxCPUTemp(from: self.cpuGpuAccumulator)
                 let batch = self.cpuGpuAccumulator
 
                 self.cpuGpuAccumulator = []
@@ -387,10 +381,7 @@ final class HardwareMonitor: ObservableObject {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
             let temps = self.readTemperatures()
-            let cpuTemps = temps
-                .filter { $0.category == .cpu && !$0.name.contains("Aggregate") }
-                .map(\.temperature)
-            let maxTemp = cpuTemps.max() ?? 0
+            let maxTemp = HardwareMonitor.maxCPUTemp(from: temps)
             let cachedFans = self.fans
             DispatchQueue.main.async {
                 self.temperatures = temps

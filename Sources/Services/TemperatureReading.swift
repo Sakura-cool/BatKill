@@ -93,6 +93,30 @@ extension HardwareMonitor {
         return value
     }
 
+    /// Hottest CPU temperature, ignoring the synthesized aggregate rows.
+    ///
+    /// Architecture-neutral on purpose (BUG-017): Apple Silicon reports its
+    /// CPU sensors as `CPU P-Core N`, Intel as `CPU Package` / `CPU Core N`,
+    /// so filtering by sensor *name* (the old implementation) yielded an
+    /// empty set on Intel and pinned `maxCPUTemp` at 0 in every staggered
+    /// refresh — which silently disabled curve fan control and the
+    /// over-heat threshold on Intel Macs. All four refresh paths call this.
+    static func maxCPUTemp(from sensors: [TemperatureSensor]) -> Double {
+        sensors
+            .filter { $0.category == .cpu && !$0.name.contains("Aggregate") }
+            .map(\.temperature)
+            .max() ?? 0
+    }
+
+    /// Label for the synthesized CPU aggregate row: `P-Core` on Apple Silicon
+    /// (`CPU P-Core N`), `Core` on Intel (`CPU Core N`); nil when no core
+    /// sensor was matched.
+    static func coreAggregateLabel(for names: [String]) -> String? {
+        if names.contains(where: { $0.hasPrefix("CPU P-Core ") }) { return "P-Core" }
+        if names.contains(where: { $0.hasPrefix("CPU Core ") }) { return "Core" }
+        return nil
+    }
+
     /// Cached list of SMC keys that exist on this hardware.
     /// Populated on first read, then reused for subsequent reads.
     /// `internal` visibility for `partialRefresh()` in HardwareMonitor.swift.
@@ -101,7 +125,6 @@ extension HardwareMonitor {
     func readTemperatures() -> [TemperatureSensor] {
         var seen = Set<String>()
         var results: [TemperatureSensor] = []
-        var pCoreTemps: [Double] = []
 
         // Use cached keys if available, otherwise scan and cache
         let keysToRead: [(key: String, name: String, category: TemperatureCategory)]
@@ -125,15 +148,19 @@ extension HardwareMonitor {
             if let sensor = readTempSensor(key: item.key, name: item.name, category: item.category) {
                 seen.insert(item.key)
                 results.append(sensor)
-                if sensor.name.hasPrefix("CPU P-Core ") && !sensor.name.contains("Aggregate") {
-                    pCoreTemps.append(sensor.temperature)
-                }
             }
         }
 
-        if !pCoreTemps.isEmpty {
-            let avg = pCoreTemps.reduce(0, +) / Double(pCoreTemps.count)
-            results.append(TemperatureSensor(key: "AGG_P", name: "CPU P-Core Aggregate", temperature: avg, category: .cpu))
+        // Aggregate CPU-core row (BUG-017): "CPU P-Core Aggregate" on Apple
+        // Silicon, "CPU Core Aggregate" on Intel — same synthetic key.
+        if let label = HardwareMonitor.coreAggregateLabel(for: results.map(\.name)) {
+            let coreTemps = results
+                .filter { $0.category == .cpu && $0.name.hasPrefix("CPU \(label) ") && !$0.name.contains("Aggregate") }
+                .map(\.temperature)
+            if !coreTemps.isEmpty {
+                let avg = coreTemps.reduce(0, +) / Double(coreTemps.count)
+                results.append(TemperatureSensor(key: "AGG_P", name: "CPU \(label) Aggregate", temperature: avg, category: .cpu))
+            }
         }
 
         return results

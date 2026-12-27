@@ -36,8 +36,10 @@ final class UpdateNotesTests: TestCase {
 
     func testTable() {
         runTest("内置摘要：v0.2.9 命中，v 前缀同样命中") {
-            XCTAssertTrue(UpdateNotes.notes(forVersion: "0.2.9") != nil)
-            XCTAssertTrue(UpdateNotes.notes(forVersion: "v0.2.9") != nil)
+            let notes = UpdateNotes.notes(forVersion: "v0.2.9")
+            XCTAssertTrue(notes != nil)
+            XCTAssertEqual(notes?.zh.fixed.count, 4, "v0.2.9 修复组 4 条（BUG-013/014/015·016/017）")
+            XCTAssertEqual(notes?.en.fixed.count, 4, "v0.2.9 修复组英文 4 条")
         }
 
         runTest("内置摘要：v0.2.8 命中（历史版本可在概览里回看）") {

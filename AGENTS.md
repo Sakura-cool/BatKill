@@ -163,7 +163,7 @@ BatKill/
 - **测试框架** — 轻量级自定义框架（`Tests/Sources/Core/TestFramework.swift`），无需 XCTest
 - **测试范围** — 模型层（AppItem、FanPreset、HardwareModels、ThresholdStore、RefreshIntervalStore）、刷新间隔换算纯函数和基础工具（Extensions、Localization）
 - **运行命令** — `bash Tests/run_tests.sh`
-- **测试数量** — **1045** 个断言（v0.2.9 新增 `UpdateNotesTests` 78 断言：版本号规范化、内置摘要表结构、两个去重判定纯函数、脏记忆键视为从未展示过、通用兜底串；v0.2.8 新增 `RecommendedChargerTests`、`ChargerPortReaderTests`、`ChargerAdapterSelectorTests`、`ChargerPowerDispatchTests`、`isRestorablePath` / `pruneMissingSelections` / 门控文案用例；v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
+- **测试数量** — **1071** 个断言（v0.2.9 新增 `UpdateNotesTests` 95 断言 + `TemperatureReadingTests` 9 断言（BUG-017 Intel 温度计算）：版本号规范化、内置摘要表结构（v0.2.9 三组 2/1/4 中英对齐）、两个去重判定纯函数、脏记忆键视为从未展示过、通用兜底串；v0.2.8 新增 `RecommendedChargerTests`、`ChargerPortReaderTests`、`ChargerAdapterSelectorTests`、`ChargerPowerDispatchTests`、`isRestorablePath` / `pruneMissingSelections` / 门控文案用例；v0.2.7 新增 `ChargerPowerProbeTests`：功率格式/降级占位/立即采样 + 1s 周期刷新/取消/电池态不采样），覆盖 Codable 编解码、UserDefaults 持久化、枚举值、计算属性等
 
 ## 反模式（禁止）
 
