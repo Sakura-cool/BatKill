@@ -45,7 +45,8 @@ enum ContactIssueChoice {
 /// Entry point is main.swift (not @main on this class) to avoid SwiftUI's
 /// `App` protocol, which creates a persistent scene view graph that AppKit
 /// renders in display cycles even when idle (~2-6% CPU).
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject,
+                          UNUserNotificationCenterDelegate {
 
     // MARK: - Subsystem References
 
@@ -156,12 +157,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     private var lowBatteryGateTimer: Timer?
     /// One-shot re-check before the charger gate releases (AC-808).
     var chargerPowerConfirmTimer: Timer?
-    /// Wait budget for an unusable power reading (AC-808): expires into the
-    /// read-failure state instead of releasing the gate.
-    var chargerPowerWaitTimer: Timer?
-    /// Recovery poll for a read-failure hold: re-checks the charger readings
-    /// every 5s so a usable handshake can lift the failure without a replug
-    /// (battery polls do not re-publish an unchanged percentage).
+    /// 5s charger watch (v0.3.0): samples the readings for the prompt and
+    /// keeps the AC-807 weak-charger gate alive for the whole AC episode.
     var chargerPowerRecoveryTimer: Timer?
 
     // MARK: - Power-Action Queue
@@ -187,6 +184,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     /// load on AC (CHANGE-103); cleared when a strong enough charger restored
     /// them, so the 5s charger watch never suspends twice for one episode.
     var chargerSuspensionActive = false
+
+    // MARK: - AC Charger-Power Observation (v0.3.0, AC-1001~AC-1013)
+
+    /// Rolling window + smoothing for the "charger cannot keep up" prompt.
+    var chargerPowerMonitor = ChargerPowerMonitor()
+    /// Start of the current AC episode; nil while on battery.
+    var chargerEpisodeStartedAt: Date?
+    /// Where the current AC episode is in the prompt flow.
+    var chargerPromptState: ChargerPromptState = .idle
+    /// The user chose 「停止选中程序」 this AC episode (AC-1010): the watch must
+    /// not auto-restore until a manual restore or a replug.
+    var chargerUserStopActive = false
+    /// Set when a prompt was raised this episode; cleared once the smoothed
+    /// current has sustainedly recovered (AC-1009 exit hysteresis, log only).
+    var chargerDrainLatch = false
 
     /// Timer for the post-action cooldown period. During this window,
     /// `processNextPowerAction()` is blocked even if a new action is pending.
@@ -288,6 +300,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
                 logger("Notification authorization failed: \(error.localizedDescription)")
             }
         }
+        UNUserNotificationCenter.current().delegate = self
+        registerChargerPromptCategory()
 
         // 4. One-shot post-update overview (v0.2.9 AC-901): show 2s after
         //    launch when this version was never shown before. Offline-safe.
@@ -679,6 +693,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
                 // Sync battery state to hardware monitor so views can adapt
                 self.hardwareMonitor.isRunningOnBattery = newValue
                 self.refreshBadge()
+                if newValue {
+                    self.endChargerPowerEpisode()
+                } else if self.chargerEpisodeStartedAt == nil {
+                    self.beginChargerPowerEpisode()
+                }
                 self.queuePowerAction(isOnBattery: newValue)
             }
             .store(in: &cancellables)
@@ -845,10 +864,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
                     powerActionInProgress = false
                     syncLowBatteryGateTimer()
                 }
-            } else if isChargerPowerUnconfirmed {
-                // AC-808: delivered power is unusable — do not restore blind.
-                // The copy follows the readings (unread / reading / not supplying).
-                holdAutoRestoreForUnusableChargerPower(context: actionCtx)
             } else {
                 clearChargerGateTimers()
                 processKiller.restoreGateState = .idle

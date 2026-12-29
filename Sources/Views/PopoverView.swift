@@ -408,9 +408,7 @@ struct PopoverView: View {
         // glyph instead of the orange warning triangle. "Charger not
         // supplying power" is a real fault, so it keeps the triangle (AC-808).
         if isRestoreGated {
-            let waiting = processKiller.restoreGateReason == .chargerPowerPending
-                || processKiller.restoreGateReason == .chargerPowerUnread
-            return waiting ? "bolt.slash" : "exclamationmark.triangle.fill"
+            return "exclamationmark.triangle.fill"
         }
         return batteryMonitor.isOnBattery ? "arrow.triangle.2.circlepath" : "bolt.slash"
     }
@@ -420,9 +418,7 @@ struct PopoverView: View {
     /// the neutral bolt.slash the copy matrix lists for them (AC-806 例外).
     private var explanationIconTint: Color {
         guard isRestoreGated else { return .secondary }
-        let waiting = processKiller.restoreGateReason == .chargerPowerPending
-            || processKiller.restoreGateReason == .chargerPowerUnread
-        return waiting ? .secondary : .orange
+        return .orange
     }
 
     /// Right-aligned "推荐 ≥67W" line (v0.2.8 AC-805): this Mac's lowest

@@ -27,6 +27,14 @@
 import Cocoa
 import SwiftUI
 
+/// One button on a brief notification (v0.3.0 AC-1013).
+struct BriefNotificationAction {
+    /// Button title (already localized).
+    let title: String
+    /// Runs when the button is clicked; the panel closes first.
+    let handler: () -> Void
+}
+
 // MARK: - Menu Bar Manager
 
 /// Manages the NSStatusItem (menu-bar icon), popover panel, badge rendering,
@@ -513,15 +521,24 @@ final class MenuBarManager: NSObject, ObservableObject {
     /// can be closed before showing a new one.
     private var notificationWindow: NSWindow?
 
+    /// Button handlers of the currently-displayed notification, indexed by the
+    /// button's tag (v0.3.0 AC-1013).
+    private var notificationActionHandlers: [() -> Void] = []
+
     /// Shows a brief tooltip-style notification below the menu-bar icon.
     /// The notification is a borderless NSPanel with a dark background
     /// and white text. It auto-dismisses after `duration` seconds.
-    func showBriefNotification(_ message: String, duration: TimeInterval = 10) {
+    /// With `actions` a row of buttons is rendered under the message
+    /// (v0.3.0 AC-1013); clicking a button runs its handler and closes the
+    /// panel.
+    func showBriefNotification(_ message: String, duration: TimeInterval = 10,
+                               actions: [BriefNotificationAction] = []) {
         guard let button = statusItem.button else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
 
             self.notificationWindow?.close()
+            self.notificationActionHandlers.removeAll()
 
             let isDark = NSApp.effectiveAppearance.name == .darkAqua
             let label = NSTextField(labelWithString: message)
@@ -534,10 +551,31 @@ final class MenuBarManager: NSObject, ObservableObject {
             label.sizeToFit()
 
             let padding: CGFloat = 12
+            let buttonHeight: CGFloat = 22
+            let buttonSpacing: CGFloat = 8
+            let actionsHeight: CGFloat = actions.isEmpty ? 0 : buttonHeight + 8
+
+            // Buttons are laid out first so the panel is wide enough for them.
+            var buttons: [NSButton] = []
+            var buttonsWidth: CGFloat = 0
+            for action in actions {
+                let btn = NSButton(title: action.title, target: self,
+                                   action: #selector(self.notificationActionClicked(_:)))
+                btn.bezelStyle = .rounded
+                btn.font = .systemFont(ofSize: 11, weight: .medium)
+                btn.sizeToFit()
+                btn.tag = self.notificationActionHandlers.count
+                self.notificationActionHandlers.append(action.handler)
+                buttons.append(btn)
+                buttonsWidth += btn.frame.width + buttonSpacing
+            }
+            if !buttons.isEmpty { buttonsWidth -= buttonSpacing }
+
+            let contentWidth = max(label.frame.width, buttonsWidth) + padding * 2
             let contentSize = NSSize(
-                width: label.frame.width + padding * 2,
-                height: label.frame.height + padding * 2)
-            label.frame.origin = NSPoint(x: padding, y: padding)
+                width: contentWidth,
+                height: label.frame.height + padding * 2 + actionsHeight)
+            label.frame.origin = NSPoint(x: padding, y: padding + actionsHeight)
 
             let panel = NSPanel(
                 contentRect: .zero,
@@ -552,6 +590,14 @@ final class MenuBarManager: NSObject, ObservableObject {
             panel.contentView?.layer?.cornerRadius = 6
             panel.contentView?.layer?.backgroundColor = (isDark ? NSColor(white: 0.15, alpha: 0.92) : NSColor(white: 0.95, alpha: 0.92)).cgColor
             panel.contentView?.addSubview(label)
+
+            var x = padding
+            for btn in buttons {
+                btn.frame.origin = NSPoint(x: x, y: padding)
+                panel.contentView?.addSubview(btn)
+                x += btn.frame.width + buttonSpacing
+            }
+
             panel.contentView?.frame = NSRect(origin: .zero, size: contentSize)
             panel.setContentSize(contentSize)
 
@@ -561,8 +607,10 @@ final class MenuBarManager: NSObject, ObservableObject {
                 panel.setFrameOrigin(NSPoint(x: panelX, y: panelY))
             }
 
-            let clickGesture = NSClickGestureRecognizer(target: self, action: #selector(self.notificationClicked))
-            panel.contentView?.addGestureRecognizer(clickGesture)
+            if actions.isEmpty {
+                let clickGesture = NSClickGestureRecognizer(target: self, action: #selector(self.notificationClicked))
+                panel.contentView?.addGestureRecognizer(clickGesture)
+            }
 
             panel.alphaValue = 0
             panel.orderFront(nil)
@@ -573,6 +621,13 @@ final class MenuBarManager: NSObject, ObservableObject {
                 self?.dismissNotification()
             }
         }
+    }
+
+    @objc private func notificationActionClicked(_ sender: NSButton) {
+        let index = sender.tag
+        let handler = index < notificationActionHandlers.count ? notificationActionHandlers[index] : nil
+        dismissNotification()
+        handler?()
     }
 
     @objc private func notificationClicked() {

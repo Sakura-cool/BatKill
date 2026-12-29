@@ -57,24 +57,9 @@ enum RestoreGateReason: Equatable {
     /// the restore itself drained the battery while on AC (AC-807, v0.2.8):
     /// auto-restore is held until the charger is swapped / the drain stops.
     case insufficientCharger
-    /// Nothing was read at all yet (AC-808, v0.2.8): right after plugging in
-    /// `SystemPowerIn` is absent, so the copy says the charger power has not
-    /// been read and that the verdict waits for a reading.
-    case chargerPowerUnread
-    /// A reading below 5W arrived but the battery current is not known yet
-    /// (AC-808, v0.2.8): still a wait, not a verdict, so the copy only says it
-    /// is reading the charger power.
-    case chargerPowerPending
-    /// The adapter is attached but delivering ~nothing while the battery IS
-    /// draining (AC-808, v0.2.8): "plugged in" does not mean "powered". Copy
-    /// says the charger is not supplying, which is what the readings show.
-    case chargerNotSupplying
-    /// The readings never became usable within the wait budget (AC-808, v0.2.8):
-    /// treated as a failure, NOT as a reason to release — releasing would
-    /// restore apps while the Mac may still be running off the battery. Held
-    /// until the charger is plugged in again, which re-runs the judgement.
-    case chargerPowerReadFailed
 }
+
+// MARK: - Gated Restore Copy}
 
 // MARK: - Gated Restore Copy (v0.2.8, AC-806)
 
@@ -100,18 +85,6 @@ func gatePausedExplanation(reason: RestoreGateReason,
     case .insufficientCharger:
         return translate("Charger power insufficient — \(count) app(s) restore on hold",
                          "充电器功率不足，\(count) 个应用恢复暂缓")
-    case .chargerPowerUnread:
-        return translate("\(count) app(s) on hold: charger power not read yet",
-                         "暂未读取到充电器充电功率，\(count) 个应用暂缓恢复")
-    case .chargerPowerPending:
-        return translate("\(count) app(s) on hold: reading charger power",
-                         "正在读取充电器功率，\(count) 个应用恢复暂缓")
-    case .chargerNotSupplying:
-        return translate("\(count) app(s) on hold: charger not supplying power",
-                         "充电器未在供电，\(count) 个应用恢复暂缓")
-    case .chargerPowerReadFailed:
-        return translate("\(count) app(s) paused: charger power unreadable for 90s",
-                         "充电器功率读取失败，\(count) 个应用暂停恢复")
     }
 }
 
@@ -124,50 +97,14 @@ func gatePausedExplanation(reason: RestoreGateReason,
 func gatePausedNextStep(reason: RestoreGateReason,
                         translate: (String, String) -> String) -> String? {
     switch reason {
-    case .chargerPowerUnread:
-        return translate("Waiting for a power reading before deciding",
-                         "待读取到功率后再进行判定")
-    case .chargerPowerPending:
-        return translate("Waiting for battery current readings before deciding",
-                         "待读取到电量变化信息后再进行判定")
-    case .chargerPowerReadFailed:
-        return translate("Judges again as soon as a usable reading returns",
-                         "待重新读到可用功率后再进行判定")
     case .insufficientCharger:
         return translate("Restores automatically once the charger is strong enough",
                          "更换更大功率的充电器后将自动恢复")
-    case .lowBattery, .paused, .contactIssue, .chargerNotSupplying:
+    case .lowBattery, .paused, .contactIssue:
         return nil
     }
 }
 
-/// Whether the reason is one of the "waiting for a usable reading" holds
-/// (AC-808): the only states that may still turn into a usable reading (and
-/// the only ones whose copy names what it is waiting for). The read-failure
-/// state is excluded because its copy names no pending reading — it is not a
-/// terminal state though: the 5s recovery poll keeps re-judging it and returns
-/// to a waiting state as soon as a usable reading appears (AC-808④).
-func isChargerPowerWaitReason(_ reason: RestoreGateReason) -> Bool {
-    reason == .chargerPowerUnread
-        || reason == .chargerPowerPending
-        || reason == .chargerNotSupplying
-}
-
-/// The hold reason for the charger (AC-808), or nil when the restore may go
-/// ahead. `inputWatts` is the **handshake power** (the wattage the adapter and
-/// the Mac negotiated, `AdapterDetails.Watts`), NOT the live input power: the
-/// live field (`SystemPowerIn`) sits at 0 through a whole session even while the
-/// adapter is fine (真机 2026-12-26 23:51~23:56：握手一直 65W、实时输入 0.00W),
-/// so judging on it would hold the restore forever.
-///
-/// - handshake missing → `.chargerPowerUnread` (nothing read yet)
-/// - handshake < 5W, battery not draining → `.chargerPowerPending` (still reading)
-/// - battery draining, whatever the handshake says → `.chargerNotSupplying`
-///   (plug attached but the Mac is running off the battery)
-/// - handshake ≥ 5W but the battery current is unknown → `.chargerPowerPending`:
-///   a usable handshake alone is not enough, the drain reading is the missing
-///   detail (用户口径 2026-12-27「等待观察，获取到详情后再决定」)
-/// - handshake ≥ 5W and the battery is known not to be draining → nil (release)
 /// The gate's power evidence: the adapters' total when it can be read, else the
 /// delivering port's negotiated power (v0.2.8 CHANGE-100/102). With several
 /// chargers plugged in the total is the sum of what each one negotiated
@@ -183,13 +120,8 @@ func chargerPowerEvidence(totalWatts: Double?, portWatts: Double?) -> Double? {
     totalWatts ?? portWatts
 }
 
-/// What to do on AC power given the chargers' total wattage, the battery level
-/// and whether the Mac is actually drawing from the battery (v0.2.8
-/// CHANGE-103/104, 用户口径 2026-12-27):
-/// - AC + battery draining (`notSupplying`, total power ≥5W) -> `.suspend`: the
-///   adapter is attached but delivers nothing, so the Mac runs on the battery
-///   while the selected apps would keep draining it — stop them exactly like a
-///   battery transition, regardless of the battery level;
+/// What to do on AC power given the chargers' total wattage and the battery
+/// level (v0.2.8 CHANGE-103, v0.3.0 AC-1010):
 /// - AC + total power below 推荐×50% + battery below 20% -> `.suspend`: the Mac
 ///   cannot charge while running the selected apps (several chargers
 ///   plugged/unplugged can leave only a weak one behind);
@@ -208,28 +140,15 @@ enum ChargerPowerDispatch: Equatable {
 let chargerInsufficiencyBatteryThreshold: Double = 20
 
 func chargerPowerDispatch(insufficient: Bool, batteryPercent: Double,
-                          onAC: Bool, suspended: Bool,
-                          notSupplying: Bool = false) -> ChargerPowerDispatch {
+                          onAC: Bool, suspended: Bool) -> ChargerPowerDispatch {
     guard onAC else { return .none }
-    // ①接电却在放电（CHANGE-104，用户口径 2026-12-27）：立刻挂起选中程序，
-    // 与电量无关 —— 机器实际在用电池跑，恢复只会加重掉电；恢复只等真正供电。
-    if notSupplying { return suspended ? .none : .suspend }
-    // ②功率不足 + 低电量：同样挂起（同一轮只做一次，避免每 5s 重复终止）。
+    // ①功率不足 + 低电量：挂起（同一轮只做一次，避免每 5s 重复终止）。
     if insufficient {
         guard !suspended else { return .none }
         return batteryPercent < chargerInsufficiencyBatteryThreshold ? .suspend : .none
     }
     // ③供电正常：曾挂起就恢复。
     return suspended ? .restore : .none
-}
-
-func chargerHoldReason(inputWatts: Double?, amperageMilliamps: Double?) -> RestoreGateReason? {
-    if inputWatts == nil { return .chargerPowerUnread }
-    if batteryIsDraining(amperageMilliamps: amperageMilliamps) { return .chargerNotSupplying }
-    guard chargerPowerUnconfirmed(inputWatts: inputWatts) || amperageMilliamps == nil else {
-        return nil
-    }
-    return .chargerPowerPending
 }
 
 // MARK: - Restore Notification Mode (v0.2.6)
@@ -371,28 +290,6 @@ func chargerInsufficiencyHintVisible(totalWatts: Double?, recommendedWatts: Doub
                                      onAC: Bool, gated: Bool, pendingCount: Int) -> Bool {
     guard onAC, !gated, pendingCount > 0 else { return false }
     return chargerIsInsufficient(ratedWatts: totalWatts, recommendedWatts: recommendedWatts)
-}
-
-/// Whether the handshake power is still unknown or below the usable floor
-/// (AC-808). Called with the adapter's negotiated wattage
-/// (`AdapterDetails.Watts`), which is what the charger reports once it has been
-/// identified — the live `SystemPowerIn` field is telemetry and reads 0.00W for
-/// long stretches while the adapter is fine. A missing reading, or one below
-/// 5W, means "not usable yet", NOT "insufficient charger": the copy stays
-/// neutral and only switches once a usable handshake arrives.
-func chargerPowerUnconfirmed(inputWatts: Double?, threshold: Double = 5) -> Bool {
-    guard let input = inputWatts else { return true }
-    return input < threshold
-}
-
-/// Whether the Mac is drawing from the battery (AC-808): a negative
-/// instantaneous current means the attached adapter is not covering the load,
-/// so "on AC" alone must not be treated as "powered". A small tolerance
-/// (-50mA) absorbs sensor noise around 0. An unreadable value never claims a
-/// drain.
-func batteryIsDraining(amperageMilliamps: Double?, threshold: Double = -50) -> Bool {
-    guard let mA = amperageMilliamps else { return false }
-    return mA < threshold
 }
 
 /// The charger's output is insufficient when the battery is below 80% yet still

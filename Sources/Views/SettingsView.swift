@@ -563,14 +563,6 @@ struct SettingsView: View {
             return lm.translate("Power contact unstable, auto-restore paused", "电源接触不良，自动恢复已暂停")
         case .insufficientCharger:
             return lm.translate("Charger power insufficient, auto-restore paused", "充电器功率不足，自动恢复已暂停")
-        case .chargerPowerUnread:
-            return lm.translate("Charger power not read yet, auto-restore on hold", "暂未读取到充电器充电功率，自动恢复暂缓")
-        case .chargerPowerPending:
-            return lm.translate("Reading charger power, auto-restore on hold", "正在读取充电器功率，自动恢复暂缓")
-        case .chargerNotSupplying:
-            return lm.translate("Charger not supplying power, auto-restore on hold", "充电器未在供电，自动恢复暂缓")
-        case .chargerPowerReadFailed:
-            return lm.translate("Charger power unreadable, auto-restore paused", "充电器功率读取失败，自动恢复已暂停")
         }
     }
 

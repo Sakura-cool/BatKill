@@ -84,18 +84,12 @@ final class ChargerAdapterSelectorTests: TestCase {
     }
 
     private func testGateJudgesTheTotal() {
-        runTest("多充电器：门控按总和判定，弱充电器不单独拖住恢复") {
+        runTest("多充电器：总和优先于单枚适配器（判定口径不变，v0.3.0 起只用于提示）") {
             let total = ChargerAdapterSelector.totalWatts(ipdInputMilliwatts: 95_000, bestAdapterWatts: 65)
-            XCTAssertNil(chargerHoldReason(inputWatts: total, amperageMilliamps: 900),
-                         "总和 ≥5W + 已读到电流 + 未放电 → 放行")
-            XCTAssertEqual(chargerHoldReason(inputWatts: total, amperageMilliamps: nil),
-                           .chargerPowerPending, "总和够但电流未知 → 等待观察")
-            XCTAssertEqual(chargerHoldReason(inputWatts: total, amperageMilliamps: -1600),
-                           .chargerNotSupplying, "放电 → 未在供电（无论总和多大）")
-
+            XCTAssertEqual(total, 95, "IPDInputPower 汇总优先")
             let weakTotal = ChargerAdapterSelector.totalWatts(ipdInputMilliwatts: 3_000, bestAdapterWatts: 3)
-            XCTAssertEqual(chargerHoldReason(inputWatts: weakTotal, amperageMilliamps: 900),
-                           .chargerPowerPending, "总和 <5W → 正在读取")
+            XCTAssertEqual(weakTotal, 3, "汇总 < 5W 时仍是 3W（弱充电器）")
         }
     }
+
 }

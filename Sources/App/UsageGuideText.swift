@@ -47,16 +47,14 @@ extension AppDelegate {
            - Charger too weak: total power under half of this Mac's recommended value.
              It only holds while the battery is below 20%; from 20% up the popover just adds
              "restore time extended" and nothing is held
-           - Charger power unreadable: on hold with a hint of what it is waiting for, for up to
-             90 seconds. After that it reports "charger power unreadable" plus a corner notice
-             "this charge looks abnormal, check the charger and cable", then re-judges every
-             5 seconds and releases as soon as a usable reading returns
-           - Plugged in but still draining: "charger not supplying power" - restores pause, the
-             ticked apps are suspended, and a corner notice asks you to check the cable.
-             Everything clears and resumes once power actually flows
+           - Charger power unreadable: does not block restores; plugging in restores as usual
+           - Plugged in but still draining: after sustained observation (several samples plus
+             smoothing) it raises a notice "charger power is insufficient / not supplying - the
+             battery is still discharging"; nothing is suspended automatically - you decide
+             with "Stop selected apps" / "Not now" on the notice
            - Unstable contact: 3+ power flips within 10 seconds raise a dialog with choices
         4. While held, the popover sentence names the reason
-           (battery / weak charger / unstable contact / not supplying / reading)
+           (battery / weak charger / unstable contact)
         5. Supply is judged on the wattage the charger reports after identification (e.g. 65W),
            not on the 0.01W live input figure; with several chargers the sum of all inputs is used
         6. Pending records that can never be restored (not an .app and absent from the app list)
@@ -100,7 +98,7 @@ extension AppDelegate {
         1. An app did not come back: make sure you are on AC with at least 20% battery,
            or press "Restore Sequentially"
         2. Restoring is slow: the sequential spacing grows with CPU load, which is expected
-        3. "Charger not supplying power": check the cable and port, or use a bigger charger
+        3. "Charger power is insufficient / not supplying": check the cable and port, or use a bigger charger
         4. Fan settings do nothing: enable fan control first (needs the admin password once)
         5. Temperatures are missing: some models use different sensor keys, which is normal
         """
@@ -129,13 +127,12 @@ extension AppDelegate {
            - 电量低于 20%：暂停恢复，充到 20% 后自动继续
            - 充电器功率不足：总功率不到本机推荐值的一半。电量低于 20% 才拦，
              电量 20% 以上只在弹窗多一行「充电器功率较小，恢复时间将延长」
-           - 读不到充电器功率：暂缓并说明在等什么，最多等 90 秒；
-             满 90 秒判「充电器功率读取失败」并在角落提示「本次充电存在异常，
-             请检查充电器与连接」，之后每 5 秒复查，读到可用功率自动重判
-           - 插着充电器却在放电：判「充电器未在供电」，暂停恢复并挂起选中程序，
-             角落提示「充电器未在供电，请检查充电线」；真正供电后自动清并恢复
+           - 读不到充电器功率：不阻塞恢复；插电后照常恢复选中程序
+           - 插着充电器却在放电：持续观测（多次采样 + 平滑）后判定，提示
+             「充电器功率不足 / 未在供电，电池仍在放电」，不自动挂起；
+             由你决定是否停止选中程序（提示带「停止选中程序」「暂不处理」）
            - 电源接触不良：10 秒内电源翻转 3 次以上，按弹窗选择处理
-        4. 被拦住时，弹窗说明句写明原因（电量 / 功率不足 / 接触不良 / 未在供电 / 读取中）
+        4. 被拦住时，弹窗说明句写明原因（电量 / 功率不足 / 接触不良）
         5. 供电够不够看充电器识别后报出的功率（如 65W），不看 0.01W 的实时输入功率；
            插多个充电器时按各输入之和判断
         6. 永远恢复不了的待恢复记录（不是 .app 也不在应用列表）会自动清除并记日志；
@@ -172,7 +169,7 @@ extension AppDelegate {
         六、常见问题
         1. 软件停止后没恢复：确认已接电、电量 ≥20%，或手动点「依次恢复」
         2. 恢复很慢：依次恢复的间隔随 CPU 占用变长，属正常
-        3. 提示充电器未在供电：检查线材与接口，必要时换更大功率充电器
+        3. 提示充电器功率不足 / 未在供电：检查线材与接口，必要时换更大功率充电器
         4. 风扇设置不生效：先确认已启用风扇控制（需要一次管理员密码）
         5. 温度不显示：部分机型传感器键不同，属正常差异
         """

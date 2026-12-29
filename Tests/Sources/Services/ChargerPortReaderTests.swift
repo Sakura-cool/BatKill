@@ -92,21 +92,13 @@ final class ChargerPortReaderTests: TestCase {
                          "两路都读不到才算未读取")
         }
 
-        runTest("端口协商功率补位后不影响用户口径 ①~⑤ 的判定结构") {
+        runTest("端口协商功率补位：两路都读不到才算未读取（v0.3.0 起只用于提示）") {
             let portOnly = chargerPowerEvidence(totalWatts: nil, portWatts: 65)
-            XCTAssertNil(chargerHoldReason(inputWatts: portOnly, amperageMilliamps: 1200),
-                         "≥5W + 已读到电流 + 未放电 → 放行")
-            XCTAssertEqual(chargerHoldReason(inputWatts: portOnly, amperageMilliamps: nil),
-                           .chargerPowerPending, "≥5W + 电流未知 → 等待观察")
-            XCTAssertEqual(chargerHoldReason(inputWatts: portOnly, amperageMilliamps: -1500),
-                           .chargerNotSupplying, "放电 → 未在供电（无论功率多大）")
-            XCTAssertEqual(chargerHoldReason(inputWatts: portOnly, amperageMilliamps: 1200) == nil, true)
-            XCTAssertEqual(chargerHoldReason(inputWatts: chargerPowerEvidence(totalWatts: nil, portWatts: 3),
-                                             amperageMilliamps: 1200),
-                           .chargerPowerPending, "端口协商 <5W → 正在读取")
-            XCTAssertEqual(chargerHoldReason(inputWatts: chargerPowerEvidence(totalWatts: nil, portWatts: nil),
-                                             amperageMilliamps: 1200),
-                           .chargerPowerUnread, "两路都读不到 → 暂未读取")
+            XCTAssertEqual(portOnly, 65, "总功率读不到时用端口协商功率补位（CHANGE-100）")
+            XCTAssertNil(chargerPowerEvidence(totalWatts: nil, portWatts: nil),
+                         "两路都读不到才算未读取")
+            XCTAssertEqual(chargerPowerEvidence(totalWatts: nil, portWatts: 3), 3,
+                         "端口协商 <5W 也如实上报")
         }
     }
 

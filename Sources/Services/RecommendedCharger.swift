@@ -15,6 +15,11 @@
 //      value is the lowest adapter Apple lists for that product line in
 //      https://support.apple.com/en-us/109509 (14" Pro 67W, 16" Pro 140W,
 //      13" Air 30W, 15" Air 35W, 13" Pro 61W).
+//    - Intel models (v0.3.0 AC-1004, checked 2026-12-29): the adapter Apple
+//      lists in the model's tech-specs page ("Battery and Power" / "In the
+//      Box") — 30W Air, 61W 13" Pro, 87W 15" Pro, 96W 16" Pro, 29W 12" MacBook.
+//      Only 2018-and-later models can run macOS 14; the 2016-2017 rows are
+//      kept for completeness.
 //
 //  Unknown models return nil instead of guessing from a "MacBookPro" prefix:
 //  the 14" and 16" chassis differ by 2x, and a wrong recommendation would
@@ -30,6 +35,9 @@ enum RecommendedCharger {
     /// because Apple groups them under one product line.
     static let table: [String: Double] = [
         // ── MacBook Air ──
+        "MacBookAir8,1": 30,    // 13" 2018 Intel
+        "MacBookAir8,2": 30,    // 13" 2019 Intel
+        "MacBookAir9,1": 30,    // 13" 2020 Intel
         "MacBookAir10,1": 30,   // 13" 2020 M1
         "Mac14,2": 30,          // 13.6" 2022 M2
         "Mac14,15": 35,         // 15.3" 2023 M2
@@ -40,6 +48,14 @@ enum RecommendedCharger {
         "Mac17,3": 30,          // 13.6" 2026 M5
         "Mac17,4": 35,          // 15.3" 2026 M5
         // ── MacBook Pro 13" ──
+        "MacBookPro13,1": 61,   // 2016 Intel (2 TB3)
+        "MacBookPro13,2": 61,   // 2016 Intel (4 TB3)
+        "MacBookPro14,1": 61,   // 2017 Intel (2 TB3)
+        "MacBookPro14,2": 61,   // 2017 Intel (4 TB3)
+        "MacBookPro15,2": 61,   // 2018/2019 Intel (4 TB3)
+        "MacBookPro15,4": 61,   // 2019 Intel (2 TB3)
+        "MacBookPro16,2": 61,   // 2020 Intel (4 TB3)
+        "MacBookPro16,3": 61,   // 2020 Intel (2 TB3)
         "MacBookPro17,1": 61,   // 2020 M1
         "Mac14,7": 61,          // 2022 M2
         // ── MacBook Pro 14" ──
@@ -60,7 +76,14 @@ enum RecommendedCharger {
         "Mac17,11": 70,         // 2026 M5 Pro PROLED XDR (Apple 明文最小值)
         "Mac17,13": 70,         // 2026 M5 Max PROLED XDR (Apple 明文最小值)
         "Mac18,1": 60,          // 2026 M6 (Apple 明文最小值)
+        // ── MacBook Pro 15" (Intel) ──
+        "MacBookPro13,3": 87,   // 2016 Intel
+        "MacBookPro14,3": 87,   // 2017 Intel
+        "MacBookPro15,1": 87,   // 2018/2019 Intel
+        "MacBookPro15,3": 87,   // 2018/2019 Intel (BTO)
         // ── MacBook Pro 16" ──
+        "MacBookPro16,1": 96,   // 2019 Intel
+        "MacBookPro16,4": 96,   // 2019 Intel (5600M)
         "MacBookPro18,1": 140,  // 2021 M1 Pro
         "MacBookPro18,2": 140,  // 2021 M1 Max
         "Mac14,6": 140,         // 2023 M2 Pro
@@ -73,7 +96,10 @@ enum RecommendedCharger {
         "Mac17,6": 94,          // 2026 M5 Pro (Apple 明文最小值)
         "Mac17,8": 94,          // 2026 M5 Max (Apple 明文最小值)
         "Mac17,10": 94,         // 2026 M5 Pro PROLED XDR (Apple 明文最小值)
-        "Mac17,12": 94          // 2026 M5 Max PROLED XDR (Apple 明文最小值)
+        "Mac17,12": 94,         // 2026 M5 Max PROLED XDR (Apple 明文最小值)
+        // ── MacBook 12" (Intel) ──
+        "MacBook9,1": 29,       // 2016 Intel
+        "MacBook10,1": 29       // 2017 Intel
     ]
 
     /// Lowest recommended wattage for a model identifier, nil when the model

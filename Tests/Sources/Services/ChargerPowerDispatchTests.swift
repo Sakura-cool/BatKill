@@ -21,16 +21,13 @@ final class ChargerPowerDispatchTests: TestCase {
         testBatteryStateIsLeftToThePowerQueue()
         testThresholdIsHalfTheRecommendation()
         testWeakChargerHintIgnoresBatteryLevel()
-        testDrainingOnACDSuspendsRegardlessOfBattery()
         testSupplyReturnedButChargerStillWeakStaysSuspended()
     }
 
     private func dispatch(insufficient: Bool, battery: Double, onAC: Bool = true,
-                          suspended: Bool = false,
-                          notSupplying: Bool = false) -> ChargerPowerDispatch {
+                          suspended: Bool = false) -> ChargerPowerDispatch {
         chargerPowerDispatch(insufficient: insufficient, batteryPercent: battery,
-                             onAC: onAC, suspended: suspended,
-                             notSupplying: notSupplying)
+                             onAC: onAC, suspended: suspended)
     }
 
     private func testWeakChargerBelow20Suspends() {
@@ -95,17 +92,6 @@ final class ChargerPowerDispatchTests: TestCase {
             XCTAssertFalse(chargerInsufficiencyHintVisible(totalWatts: 30, recommendedWatts: nil,
                                                            onAC: true, gated: false, pendingCount: 2),
                            "机型未收录不提示（不猜值）")
-        }
-    }
-
-    private func testDrainingOnACDSuspendsRegardlessOfBattery() {
-        runTest("接电却在放电 → 挂起选中程序（CHANGE-104，与电量无关）") {
-            XCTAssertEqual(self.dispatch(insufficient: false, battery: 80, notSupplying: true),
-                           .suspend, "65W 插着但机器在用电池：功率够也要挂起")
-            XCTAssertEqual(self.dispatch(insufficient: true, battery: 90, notSupplying: true),
-                           .suspend, "「未在供电」优先于功率不足判定")
-            XCTAssertEqual(self.dispatch(insufficient: false, battery: 80, suspended: true,
-                                         notSupplying: true), .none, "同一轮不重复终止")
         }
     }
 
