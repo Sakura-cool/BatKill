@@ -183,8 +183,8 @@ extension AppDelegate {
     private func chargerPromptBody(kind: ChargerPowerPromptKind) -> String {
         switch kind {
         case .insufficient:
-            return loc("Charger power is insufficient — the battery is still discharging",
-                       "充电器功率不足，电池仍在放电")
+            return loc("Charger power is insufficient — the battery is still discharging. Use a higher-power charger",
+                       "充电器功率不足，电池仍在放电，请更换更大功率充电器")
         case .notSupplying:
             return loc("Charger is not supplying power — the battery is still discharging",
                        "充电器未在供电，电池仍在放电")

@@ -89,6 +89,17 @@ final class ChargerPowerMonitorTests: TestCase {
                           "持续 20s ≥ 15s，成立")
         }
 
+        runTest("滞回：14s 不成立 / 15s 成立（边界）") {
+            var monitor = ChargerPowerMonitor()
+            for index in 0..<4 {
+                monitor.record(sample(TimeInterval(index * 5), mA: -1350))
+            }
+            XCTAssertFalse(monitor.isSustainedDrain(now: Date(timeIntervalSince1970: 14)),
+                           "14s < 15s，边界下沿不成立")
+            XCTAssertTrue(monitor.isSustainedDrain(now: Date(timeIntervalSince1970: 15)),
+                          "15s ≥ 15s，边界上沿成立")
+        }
+
         runTest("滞回：瞬时尖刺不成立（噪声底 0 与 −1350 交替）") {
             var monitor = ChargerPowerMonitor()
             monitor.record(sample(0, mA: 0))
