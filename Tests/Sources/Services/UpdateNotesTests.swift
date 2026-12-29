@@ -35,6 +35,17 @@ final class UpdateNotesTests: TestCase {
     // MARK: - Built-in table (authority: update-notes-matrix.md)
 
     func testTable() {
+        runTest("内置摘要：v0.3.0 命中（当前版本三组 2/2/3）") {
+            let notes = UpdateNotes.notes(forVersion: "v0.3.0")
+            XCTAssertTrue(notes != nil, "v0.3.0 应在内置表内")
+            XCTAssertEqual(notes?.zh.added.count, 2)
+            XCTAssertEqual(notes?.zh.improved.count, 2)
+            XCTAssertEqual(notes?.zh.fixed.count, 3)
+            XCTAssertEqual(notes?.en.added.count, 2)
+            XCTAssertEqual(notes?.en.improved.count, 2)
+            XCTAssertEqual(notes?.en.fixed.count, 3)
+        }
+
         runTest("内置摘要：v0.2.9 命中，v 前缀同样命中") {
             let notes = UpdateNotes.notes(forVersion: "v0.2.9")
             XCTAssertTrue(notes != nil)

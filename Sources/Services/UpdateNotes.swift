@@ -30,6 +30,38 @@ enum UpdateNotes {
     // MARK: - Built-in table (authority: update-notes-matrix.md)
 
     static let table: [String: LocalizedUpdateNotes] = [
+        "0.3.0": LocalizedUpdateNotes(
+            zh: UpdateNoteSections(
+                added: [
+                    "Intel Mac 也能显示推荐充电功率（如「推荐 ≥67W」），功率不足门控同步生效",
+                    "插着充电器却在放电时改为提示：持续观测后综合判定，由你决定是否停止选中程序"
+                ],
+                improved: [
+                    "插电后不再误报「充电器未在供电」，恢复照常进行",
+                    "功率判定改为多次采样 + 平滑滤波 + 滞回，不再反复挂起 / 恢复"
+                ],
+                fixed: [
+                    "插电瞬间误判「未在供电」导致误挂起选中程序",
+                    "交流电下「挂起 → 恢复」无限循环并反复通知",
+                    "Intel Mac 不显示推荐功率、功率不足门控不生效"
+                ]
+            ),
+            en: UpdateNoteSections(
+                added: [
+                    "Intel Macs now get the recommended charger wattage (e.g. \"≥67W\") and the weak-charger gate",
+                    "Plugged in but still draining now raises a notice after sustained observation — you decide whether to stop the selected apps"
+                ],
+                improved: [
+                    "No more false \"charger not supplying\" alarm right after plugging in — restores proceed as usual",
+                    "Power decisions now use multi-sample smoothing with hysteresis — no more suspend / restore loops"
+                ],
+                fixed: [
+                    "A plug-in transient could be misjudged as \"not supplying\" and suspend the selected apps",
+                    "Endless suspend / restore loop on AC with repeated notifications",
+                    "Recommended wattage missing and weak-charger gate inactive on Intel Macs"
+                ]
+            )
+        ),
         "0.2.9": LocalizedUpdateNotes(
             zh: UpdateNoteSections(
                 added: [
