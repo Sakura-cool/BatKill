@@ -20,6 +20,7 @@ final class ChargerPowerMonitorTests: TestCase {
         testSustainedDrain()
         testHysteresisClear()
         testPromptKind()
+        testPromptDue()
         testSmoothedSeries()
     }
 
@@ -136,6 +137,18 @@ final class ChargerPowerMonitorTests: TestCase {
             XCTAssertEqual(ChargerPowerMonitor.promptKind(inputWatts: 10.5), .insufficient)
             XCTAssertEqual(ChargerPowerMonitor.promptKind(inputWatts: 1), .insufficient,
                            "1W 边界归功率不足")
+        }
+    }
+
+    private func testPromptDue() {
+        runTest("提示时机：插电 90s 边界（89s 不提示 / 90s 允许提示）") {
+            XCTAssertEqual(ChargerPowerMonitor.settleSeconds, 90)
+            XCTAssertFalse(ChargerPowerMonitor.promptDue(episodeAge: 89, sustainedDrain: true),
+                           "89s 还在观测期")
+            XCTAssertTrue(ChargerPowerMonitor.promptDue(episodeAge: 90, sustainedDrain: true),
+                          "90s 且持续放电成立才允许提示")
+            XCTAssertFalse(ChargerPowerMonitor.promptDue(episodeAge: 120, sustainedDrain: false),
+                           "持续放电不成立不提示")
         }
     }
 

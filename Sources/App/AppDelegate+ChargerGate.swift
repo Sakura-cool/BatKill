@@ -167,8 +167,9 @@ extension AppDelegate {
     func maybePromptForChargerPower(now: Date = Date()) {
         guard chargerPromptState == .idle else { return }
         guard let started = chargerEpisodeStartedAt,
-              now.timeIntervalSince(started) >= ChargerPowerMonitor.settleSeconds else { return }
-        guard chargerPowerMonitor.isSustainedDrain(now: now) else { return }
+              ChargerPowerMonitor.promptDue(
+                  episodeAge: now.timeIntervalSince(started),
+                  sustainedDrain: chargerPowerMonitor.isSustainedDrain(now: now)) else { return }
         let smoothed = chargerPowerMonitor.smoothedAmperage() ?? 0
         let input = chargerPowerMonitor.latest?.inputWatts
         let inputText = input.map { String(format: "%.2fW", $0) } ?? "未读到"
@@ -217,6 +218,10 @@ extension AppDelegate {
         chargerUserStopActive = true
         logger("用户选择停止选中程序（充电器功率不足提示），沿用电池态路径挂起")
         let context = LogContext(name: "chargerPrompt")
+        // Drop any lingering AC-807 gate so the watch cannot bring the apps
+        // back by itself after the user's stop (AC-1010).
+        clearChargerGateTimers()
+        processKiller.restoreGateState = .idle
         processKiller.cancelRestore()
         processKiller.killSelected(appLister.apps, context: context) { [weak self] in
             guard let self else { return }
@@ -426,7 +431,10 @@ extension AppDelegate {
     /// draining, and the charger is strong enough again (or the battery is
     /// back above 20%).
     func shouldClearChargerPowerGate(declining: Bool) -> Bool {
-        guard !batteryMonitor.isOnBattery,
+        // AC-1010: after the user chose 「停止选中程序」 the watch must not
+        // auto-restore — only a manual restore or a replug.
+        guard !chargerUserStopActive,
+              !batteryMonitor.isOnBattery,
               !processKiller.isRestoring,
               processKiller.restoreGateState == .delayedLowBattery,
               !declining else { return false }
@@ -450,7 +458,8 @@ extension AppDelegate {
         let timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
             guard let self else { return }
             self.chargerPowerConfirmTimer = nil
-            guard !self.batteryMonitor.isOnBattery,
+            guard !self.chargerUserStopActive,
+                  !self.batteryMonitor.isOnBattery,
                   !self.processKiller.isRestoring,
                   self.processKiller.restoreGateState == .delayedLowBattery,
                   !self.isChargerInsufficiencyHoldActive else {

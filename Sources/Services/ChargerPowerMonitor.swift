@@ -142,6 +142,12 @@ struct ChargerPowerMonitor {
         return max(0, now.timeIntervalSince(start))
     }
 
+    /// Whether the prompt is due (AC-1002): the AC episode is at least
+    /// `settleSeconds` old and the drain has held for `enterDwellSeconds`.
+    static func promptDue(episodeAge: TimeInterval, sustainedDrain: Bool) -> Bool {
+        episodeAge >= settleSeconds && sustainedDrain
+    }
+
     /// Which prompt copy the readings justify (AC-1008): only the live input
     /// decides, the drain verdict itself is current-based.
     static func promptKind(inputWatts: Double?) -> ChargerPowerPromptKind {
